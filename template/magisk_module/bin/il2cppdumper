@@ -11,7 +11,7 @@ Il2CppDumper module CLI
  target list | add <package> | remove <package> | enable <package> | disable <package>
  apps [filter]
  status
- logs [--level LEVEL] [--package PKG] [--pid PID] [--source SOURCE] [--search TEXT] [--limit N] [--offset N]
+ logs [--level LEVEL] [--package PKG] [--pid PID] [--source SOURCE] [--search TEXT] [--period all|1d|7d|30d] [--limit N] [--offset N]
  logs clear | export <file>
 EOF
 }
@@ -54,7 +54,7 @@ logs)
   done
   sort -r -t "$TAB" -k1,1 "$keyed" | cut -f2-
   rm -f "$keyed"; exit 0; fi
- level= package= pid= source= search= limit=100 offset=0
+ level= package= pid= source= search= period=all limit=100 offset=0
  while [ "$#" -gt 0 ]; do
   case "$1" in
    --level) [ "$#" -ge 2 ] || exit 2; level="$2"; shift 2;;
@@ -62,12 +62,21 @@ logs)
    --pid) [ "$#" -ge 2 ] || exit 2; pid="$2"; shift 2;;
    --source) [ "$#" -ge 2 ] || exit 2; source="$2"; shift 2;;
    --search) [ "$#" -ge 2 ] || exit 2; search="$2"; shift 2;;
+   --period) [ "$#" -ge 2 ] || exit 2; period="$2"; shift 2;;
    --limit) [ "$#" -ge 2 ] || exit 2; limit="$2"; shift 2;;
    --offset) [ "$#" -ge 2 ] || exit 2; offset="$2"; shift 2;;
    *) echo "Argumento desconhecido: $1"; exit 2;;
   esac
  done
  valid_number "$limit" && valid_number "$offset" || { echo "limit/offset devem ser números"; exit 2; }
+ case "$period" in all|1d|7d|30d) ;; *) echo "Período inválido: use all, 1d, 7d ou 30d"; exit 2;; esac
+ cutoff=
+ if [ "$period" != all ]; then
+  command -v date >/dev/null 2>&1 || { echo "date indisponível para filtrar por período"; exit 1; }
+  days=\${period%d}
+  cutoff=$(date -d "$days days ago" +%s 2>/dev/null) || cutoff=
+  valid_number "$cutoff" || { echo "Este Android não oferece date -d compatível; filtro de período indisponível."; exit 1; }
+ fi
  [ "$limit" -ge 1 ] && [ "$limit" -le 500 ] || { echo "Limite permitido: 1-500"; exit 2; }
  tmp="$DATA_DIR/logs/.query.$"; keyed="$DATA_DIR/logs/.query-keyed.$"; : > "$tmp"; : > "$keyed"
  TAB=$(printf '\t')
@@ -89,6 +98,17 @@ logs)
  [ -z "$pid" ] || filter_file '"pid":'"$pid"',' "$tmp"
  [ -z "$source" ] || filter_file '"source":"'"$source"'"' "$tmp"
  [ -z "$search" ] || { grep -i -F -- "$search" "$tmp" > "$tmp.next"; rc=$?; if [ "$rc" -eq 0 ]; then mv "$tmp.next" "$tmp"; else : > "$tmp"; rm -f "$tmp.next"; fi; }
+ if [ -n "$cutoff" ]; then
+  : > "$tmp.next"
+  while IFS= read -r line || [ -n "$line" ]; do
+   ts=$(printf '%s\n' "$line" | sed -n 's/.*"timestamp":"\([^"]*\)".*/\1/p')
+   [ -n "$ts" ] || continue
+   ts_epoch=$(date -d "$ts" +%s 2>/dev/null) || continue
+   valid_number "$ts_epoch" || continue
+   [ "$ts_epoch" -lt "$cutoff" ] || printf '%s\n' "$line" >> "$tmp.next"
+  done < "$tmp"
+  mv "$tmp.next" "$tmp"
+ fi
  start=$((offset + 1)); end=$((offset + limit)); sed -n "${start},${end}p" "$tmp"
  rm -f "$tmp" "$tmp.next";;
 help|-h|--help|'') usage;;
