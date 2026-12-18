@@ -2,7 +2,7 @@
 MODDIR=${0%/*}
 MODDIR=${MODDIR%/bin}
 DATA_DIR=/data/adb/zygisk-il2cppdumper
-LOG_FILE="$DATA_DIR/logs/module.jsonl"
+LOG_FILE="$DATA_DIR/logs/module.jsonl"\nEVENT_LOG="$DATA_DIR/logs/events.jsonl"\n. "$MODDIR/lib/log.sh"
 TARGETS="$MODDIR/targets.conf"
 mkdir -p "$DATA_DIR/logs" 2>/dev/null
 usage() {
@@ -36,14 +36,14 @@ case "$cmd" in
             add|enable)
                 valid_package "$pkg" || { echo "Pacote inválido"; exit 2; }
                 grep -Fxq "$pkg" "$TARGETS" || printf '%s\n' "$pkg" >> "$TARGETS"
-                echo "Alvo habilitado: $pkg"
+                il2cpp_log INFO target "$pkg" "Alvo habilitado"\n                echo "Alvo habilitado: $pkg"
                 ;;
             remove|disable)
                 [ -n "$pkg" ] || { echo "Informe o pacote"; exit 2; }
                 tmp="$TARGETS.tmp"
                 grep -Fvx "$pkg" "$TARGETS" > "$tmp" || true
                 cat "$tmp" > "$TARGETS"; rm -f "$tmp"
-                echo "Alvo removido: $pkg"
+                il2cpp_log INFO target "$pkg" "Alvo removido/desativado"\n                echo "Alvo removido: $pkg"
                 ;;
             *) usage; exit 2 ;;
         esac
@@ -63,9 +63,9 @@ case "$cmd" in
         ;;
     logs)
         case "$1" in
-            clear) : > "$LOG_FILE"; echo "Histórico limpo." ;;
-            export) [ -n "$2" ] || { echo "Informe o caminho de destino"; exit 2; }; cp "$LOG_FILE" "$2" ;;
-            *) [ -f "$LOG_FILE" ] || exit 0; if [ -n "$1" ]; then grep -i "$1" "$LOG_FILE"; else cat "$LOG_FILE"; fi ;;
+            clear) : > "$EVENT_LOG"; echo "Histórico de operações limpo." ;;
+            export) [ -n "$2" ] || { echo "Informe o caminho de destino"; exit 2; }; cp "$EVENT_LOG" "$2" && il2cpp_log INFO logs "" "Histórico exportado" ;;
+            *) [ -f "$EVENT_LOG" ] || exit 0; if [ -n "$1" ]; then grep -i -F "$1" "$EVENT_LOG"; else cat "$EVENT_LOG"; fi ;;
         esac
         ;;
     help|-h|--help|'') usage ;;
