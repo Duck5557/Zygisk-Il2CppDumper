@@ -1,27 +1,100 @@
 name: Build
+
 on:
   workflow_dispatch:
-      inputs:
-        package_name:
-          description: "Package name of the game:"
-          required: true
+    inputs:
+      package_name:
+        description: "Package name of the target game (example: com.example.game)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-    - uses: actions/checkout@v3
-    - uses: actions/setup-java@v3
-      with:
-        distribution: temurin
-        java-version: 11
-        cache: gradle
-    - run: |
-        chmod +x ./gradlew
-        sed -i 's/moduleDescription = "/moduleDescription = "(${{ github.event.inputs.package_name }}) /g' module.gradle
-        sed -i "s/com.game.packagename/${{ github.event.inputs.package_name }}/g" module/src/main/cpp/game.h
-        ./gradlew :module:assembleRelease
-    - uses: actions/upload-artifact@v4
-      with:
-        name: zygisk-il2cppdumper
-        path: out/magisk_module_release/
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Validate package name and configure target
+        env:
+          PACKAGE_NAME: ${{ inputs.package_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          package = os.environ.get("PACKAGE_NAME", "").strip()
+          pattern = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$")
+          if not pattern.fullmatch(package):
+              raise SystemExit(
+                  "Invalid package name. Use dot-separated Java identifiers, "
+                  "for example com.example.game."
+              )
+
+          game_header = Path("module/src/main/cpp/game.h")
+          module_config = Path("module.gradle")
+          if not game_header.is_file() or not module_config.is_file():
+              raise SystemExit("Required build configuration file is missing.")
+
+          header_text = game_header.read_text(encoding="utf-8")
+          if "com.game.packagename" not in header_text:
+              raise SystemExit("Expected package placeholder was not found in game.h.")
+          game_header.write_text(
+              header_text.replace("com.game.packagename", package),
+              encoding="utf-8",
+          )
+
+          config_text = module_config.read_text(encoding="utf-8")
+          marker = 'moduleDescription = "'
+          if marker not in config_text:
+              raise SystemExit("moduleDescription setting was not found in module.gradle.")
+          config_text = config_text.replace(
+              marker,
+              marker + "(" + package + ") ",
+              1,
+          )
+          module_config.write_text(config_text, encoding="utf-8")
+          PY
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release module
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew --no-daemon --stacktrace :module:assembleRelease
+
+      - name: Verify generated package
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d out/magisk_module_release
+          find out -maxdepth 2 -type f -name '*.zip' -print -quit | grep -q .
+
+      - name: Upload module artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: zygisk-il2cppdumper
+          path: out/*.zip
+          if-no-files-found: error
+          retention-days: 14
