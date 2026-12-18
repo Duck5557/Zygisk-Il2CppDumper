@@ -13,16 +13,16 @@ async function shell(command){
  if(result&&typeof result.output==='string')return result.output;
  return JSON.stringify(result||{});
 }
-function cli(args){return shell('/system/bin/sh /data/adb/modules/zygisk_il2cppdumper/bin/il2cppdumper '+args)}
+function quoteArg(s){return "'"+String(s).replace(/'/g,"'\\''")+"'"}\nfunction cli(args){return shell('/system/bin/sh /data/adb/modules/zygisk_il2cppdumper/bin/il2cppdumper '+args)}
 function parseLines(raw){return raw.split(/\r?\n/).filter(Boolean).map(line=>{try{const o=JSON.parse(line);return{raw:line,time:o.time||o.timestamp||'',level:o.priority||o.level||'INFO',pid:o.pid||'',tid:o.tid||'',tag:o.tag||o.component||'Zygisk-Il2CppDumper',message:o.message||o.msg||line}}catch(e){return{raw:line,time:'',level:'INFO',pid:'',tid:'',tag:'module',message:line}}})}
 function showLogs(){
  const query=$('logSearch').value.toLowerCase(),level=$('logLevel').value,days=Number($('logPeriod').value),cut=days?Date.now()-days*86400000:0;
  const rows=state.logs.filter(l=>(!level||l.level.toUpperCase()===level)&&(!query||(l.raw+' '+l.pid+' '+l.tid+' '+l.message+' '+l.tag).toLowerCase().includes(query))&&(!cut||!Date.parse(l.time)||Date.parse(l.time)>=cut));
  const start=state.page*state.pageSize,part=rows.slice(start,start+state.pageSize);
- $('logInfo').textContent=rows.length+' registro(s) · página '+(state.page+1);
+ $('logInfo').textContent=rows.length+' registro(s) nesta página · página '+(state.page+1);$('prevLogs').disabled=state.page===0;$('nextLogs').disabled=rows.length<state.pageSize;
  $('logList').innerHTML=part.length?part.map(l=>'<div class="log"><span class="time">'+esc(l.time)+'</span><span class="level '+esc(l.level.toUpperCase())+'">'+esc(l.level)+'</span><span><span class="meta">'+esc(l.tag)+' · PID '+esc(l.pid)+' TID '+esc(l.tid)+'</span><br>'+esc(l.message)+'</span></div>').join(''):'<div class="empty">Nenhum registro corresponde aos filtros.</div>';
 }
-async function refreshLogs(){try{const raw=await cli('logs');state.logs=parseLines(raw);state.page=0;showLogs();$('logCount').textContent=state.logs.length}catch(e){$('logList').innerHTML='<div class="notice">'+esc(e.message)+'</div>'}}
+async function refreshLogs(reset){try{if(reset)state.page=0;const level=$('logLevel').value,query=$('logSearch').value,days=Number($('logPeriod').value);let args='logs --limit '+state.pageSize+' --offset '+(state.page*state.pageSize);if(level)args+=' --level '+quoteArg(level);if(query)args+=' --search '+quoteArg(query);const raw=await cli(args);state.logs=parseLines(raw);showLogs();$('logCount').textContent=state.logs.length===state.pageSize?'100+':'≤100'}catch(e){$('logList').innerHTML='<div class="notice">'+esc(e.message)+'</div>'}}
 async function refreshTargets(){try{const raw=await cli('target list');state.targets=raw.split(/\r?\n/).map(x=>x.trim()).filter(x=>x&&!x.startsWith('#'));$('targetCount').textContent=state.targets.length;$('overview').textContent=state.targets.length?state.targets.join(', '):'Nenhum aplicativo selecionado. O módulo não atuará em aplicativos até que um alvo seja adicionado.'}catch(e){$('overview').textContent=e.message}}
 async function loadApps(){try{const raw=await cli('apps');state.apps=raw.split(/\r?\n/).map(x=>x.trim()).filter(x=>x.startsWith('package:')).map(x=>x.replace(/^package:/,''));renderApps()}catch(e){$('appsList').innerHTML='<div class="notice">'+esc(e.message)+'</div>'}}
 function renderApps(){const q=$('appSearch').value.toLowerCase();const items=state.apps.filter(x=>x.toLowerCase().includes(q));$('appsList').innerHTML=items.length?items.map(pkg=>{const enabled=state.targets.includes(pkg);return'<div class="rowitem"><span class="pkg">'+esc(pkg)+'</span><span><span class="pill '+(enabled?'':'off')+'">'+(enabled?'Ativo':'Inativo')+'</span> <button class="ghost" data-pkg="'+esc(pkg)+'" data-action="'+(enabled?'remove':'add')+'">'+(enabled?'Desativar':'Ativar')+'</button></span></div>'}).join(''):'<div class="empty">Nenhum aplicativo encontrado.</div>'}
@@ -32,12 +32,12 @@ $('refreshAll').onclick=async()=>{await refreshTargets();await refreshLogs()};
 $('loadApps').onclick=loadApps;$('appSearch').oninput=renderApps;
 $('appsList').addEventListener('click',e=>{const b=e.target.closest('button[data-pkg]');if(b)mutate(b.dataset.pkg,b.dataset.action)});
 $('addPackage').onclick=async()=>{const pkg=$('newPackage').value.trim();if(!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(pkg)){alert('Package name inválido.');return}await mutate(pkg,'add');$('newPackage').value=''};
-$('refreshLogs').onclick=refreshLogs;['logSearch','logLevel','logPeriod'].forEach(id=>$(id).addEventListener('input',()=>{state.page=0;showLogs()}));
+$('refreshLogs').onclick=()=>refreshLogs(false);$('prevLogs').onclick=()=>{if(state.page>0){state.page--;refreshLogs(false)}};$('nextLogs').onclick=()=>{state.page++;refreshLogs(false)};['logSearch','logLevel','logPeriod'].forEach(id=>$(id).addEventListener('input',()=>refreshLogs(true)));
 $('clearLogs').onclick=async()=>{if(confirm('Apagar o histórico persistente de logs?')){try{await cli('logs clear');await refreshLogs()}catch(e){alert(e.message)}}};
 function download(name,type,data){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=name;a.click();URL.revokeObjectURL(url)}
 $('exportTxt').onclick=()=>download('il2cppdumper-logs.txt','text/plain',state.logs.map(x=>x.raw).join('\n'));
 $('exportJson').onclick=()=>download('il2cppdumper-logs.json','application/json',JSON.stringify(state.logs,null,2));
 $('liveToggle').onclick=()=>{state.live=!state.live;$('liveToggle').textContent='Acompanhamento: '+(state.live?'ligado':'desligado');if(state.timer)clearInterval(state.timer);if(state.live)state.timer=setInterval(refreshLogs,3000)};
 state.manager=detect();$('manager').textContent=state.manager||'Não detectado';$('connection').innerHTML=state.manager?'<b>Conectado · '+esc(state.manager)+'</b>':'API do gerenciador não detectada';
-refreshTargets();refreshLogs();
+refreshTargets();refreshLogs(true);
 })();

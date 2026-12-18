@@ -1,78 +1,67 @@
 #!/system/bin/sh
-MODDIR=${0%/*}
-MODDIR=${MODDIR%/bin}
+MODDIR=${0%/*}; MODDIR=${MODDIR%/bin}
 DATA_DIR=/data/adb/zygisk-il2cppdumper
-LOG_FILE="$DATA_DIR/logs/module.jsonl"
-EVENT_LOG="$DATA_DIR/logs/events.jsonl"
+LOG_FILE="$DATA_DIR/logs/module.jsonl"; EVENT_LOG="$DATA_DIR/logs/events.jsonl"
 . "$MODDIR/lib/log.sh"
 TARGETS="$MODDIR/targets.conf"
 mkdir -p "$DATA_DIR/logs" 2>/dev/null
 usage() {
-    cat <<'EOF'
+cat <<'EOF'
 Il2CppDumper module CLI
-  target list
-  target add <package>
-  target remove <package>
-  target enable <package>
-  target disable <package>
-  apps [filter]
-  status
-  logs [search text]
-  logs clear
-  logs export <file>
+ target list | add <package> | remove <package> | enable <package> | disable <package>
+ apps [filter]
+ status
+ logs [--level LEVEL] [--package PKG] [--pid PID] [--source SOURCE] [--search TEXT] [--limit N] [--offset N]
+ logs clear | export <file>
 EOF
 }
-valid_package() {
-    case "$1" in
-        ''|.*|*.|*..*|*[!A-Za-z0-9_.]*) return 1 ;;
-    esac
-    return 0
-}
+valid_package() { case "$1" in ''|.*|*.|*..*|*[!A-Za-z0-9_.]*) return 1;; esac; }
+valid_number() { case "$1" in ''|*[!0-9]*) return 1;; esac; }
+filter_file() { grep -F -- "$1" "$2" > "$2.next"; rc=$?; if [ "$rc" -eq 0 ]; then mv "$2.next" "$2"; else : > "$2"; rm -f "$2.next"; fi; }
 [ -f "$TARGETS" ] || : > "$TARGETS"
 cmd="$1"; shift 2>/dev/null
 case "$cmd" in
-    target)
-        sub="$1"; pkg="$2"
-        case "$sub" in
-            list) grep -Ev '^[[:space:]]*(#|$)' "$TARGETS" || true ;;
-            add|enable)
-                valid_package "$pkg" || { echo "Pacote inválido"; exit 2; }
-                grep -Fxq "$pkg" "$TARGETS" || printf '%s
-' "$pkg" >> "$TARGETS"
-                il2cpp_log INFO target "$pkg" "Alvo habilitado"
-                echo "Alvo habilitado: $pkg"
-                ;;
-            remove|disable)
-                [ -n "$pkg" ] || { echo "Informe o pacote"; exit 2; }
-                tmp="$TARGETS.tmp"
-                grep -Fvx "$pkg" "$TARGETS" > "$tmp" || true
-                cat "$tmp" > "$TARGETS"; rm -f "$tmp"
-                il2cpp_log INFO target "$pkg" "Alvo removido/desativado"
-                echo "Alvo removido: $pkg"
-                ;;
-            *) usage; exit 2 ;;
-        esac
-        ;;
-    apps)
-        if command -v pm >/dev/null 2>&1; then
-            pm list packages | sed 's/^package://' | grep -i "$1"
-        else
-            echo "pm indisponível; execute no Android com root."; exit 1
-        fi
-        ;;
-    status)
-        echo "Módulo: $MODDIR"
-        echo "Alvos habilitados: $(grep -cEv '^[[:space:]]*(#|$)' "$TARGETS" 2>/dev/null)"
-        echo "Histórico: $LOG_FILE"
-        [ -f "$LOG_FILE" ] && ls -l "$LOG_FILE" || echo "Ainda não há logs."
-        ;;
-    logs)
-        case "$1" in
-            clear) : > "$EVENT_LOG"; echo "Histórico de operações limpo." ;;
-            export) [ -n "$2" ] || { echo "Informe o caminho de destino"; exit 2; }; cp "$EVENT_LOG" "$2" && il2cpp_log INFO logs "" "Histórico exportado" ;;
-            *) [ -f "$EVENT_LOG" ] || exit 0; if [ -n "$1" ]; then grep -i -F "$1" "$EVENT_LOG"; else cat "$EVENT_LOG"; fi ;;
-        esac
-        ;;
-    help|-h|--help|'') usage ;;
-    *) usage; exit 2 ;;
+target)
+ sub="$1"; pkg="$2"
+ case "$sub" in
+  list) grep -Ev '^[[:space:]]*(#|$)' "$TARGETS" || true;;
+  add|enable) valid_package "$pkg" || { echo "Pacote inválido"; exit 2; }; grep -Fxq "$pkg" "$TARGETS" || printf '%s\n' "$pkg" >> "$TARGETS"; il2cpp_log INFO target "$pkg" "Alvo habilitado"; echo "Alvo habilitado: $pkg";;
+  remove|disable) valid_package "$pkg" || { echo "Pacote inválido"; exit 2; }; tmp="$TARGETS.tmp.$$"; grep -Fvx "$pkg" "$TARGETS" > "$tmp" || true; cat "$tmp" > "$TARGETS"; rm -f "$tmp"; il2cpp_log INFO target "$pkg" "Alvo removido/desativado"; echo "Alvo removido: $pkg";;
+  *) usage; exit 2;;
+ esac;;
+apps)
+ if command -v pm >/dev/null 2>&1; then if [ -n "$1" ]; then pm list packages | sed 's/^package://' | grep -i -F -- "$1"; else pm list packages; fi; else echo "pm indisponível; execute no Android com root."; exit 1; fi;;
+status)
+ echo "Módulo: $MODDIR"; echo "Alvos habilitados: $(grep -cEv '^[[:space:]]*(#|$)' "$TARGETS" 2>/dev/null)"
+ echo "Log do módulo: $LOG_FILE"; [ -f "$LOG_FILE" ] && ls -l "$LOG_FILE" || echo "Ainda não há logs do módulo."
+ echo "Eventos CLI: $EVENT_LOG"; [ -f "$EVENT_LOG" ] && ls -l "$EVENT_LOG" || echo "Ainda não há eventos CLI.";;
+logs)
+ if [ "$1" = clear ]; then : > "$EVENT_LOG"; rm -f "$EVENT_LOG".[1-3]; echo "Histórico CLI limpo."; exit 0
+ elif [ "$1" = export ]; then [ -n "$2" ] || { echo "Informe o caminho de destino"; exit 2; }; [ -f "$EVENT_LOG" ] || : > "$EVENT_LOG"; cp "$EVENT_LOG" "$2" && echo "Exportado: $2"; exit $?; fi
+ level= package= pid= source= search= limit=100 offset=0
+ while [ "$#" -gt 0 ]; do
+  case "$1" in
+   --level) [ "$#" -ge 2 ] || exit 2; level="$2"; shift 2;;
+   --package) [ "$#" -ge 2 ] || exit 2; package="$2"; shift 2;;
+   --pid) [ "$#" -ge 2 ] || exit 2; pid="$2"; shift 2;;
+   --source) [ "$#" -ge 2 ] || exit 2; source="$2"; shift 2;;
+   --search) [ "$#" -ge 2 ] || exit 2; search="$2"; shift 2;;
+   --limit) [ "$#" -ge 2 ] || exit 2; limit="$2"; shift 2;;
+   --offset) [ "$#" -ge 2 ] || exit 2; offset="$2"; shift 2;;
+   *) echo "Argumento desconhecido: $1"; exit 2;;
+  esac
+ done
+ valid_number "$limit" && valid_number "$offset" || { echo "limit/offset devem ser números"; exit 2; }
+ [ "$limit" -ge 1 ] && [ "$limit" -le 500 ] || { echo "Limite permitido: 1-500"; exit 2; }
+ tmp="$DATA_DIR/logs/.query.$$"; : > "$tmp"
+ for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG"; do [ ! -f "$f" ] || cat "$f" >> "$tmp"; done
+ [ -z "$level" ] || filter_file '"level":"'"$level"'"' "$tmp"
+ [ -z "$package" ] || filter_file '"package":"'"$package"'"' "$tmp"
+ [ -z "$pid" ] || filter_file '"pid":'"$pid"',' "$tmp"
+ [ -z "$source" ] || filter_file '"source":"'"$source"'"' "$tmp"
+ [ -z "$search" ] || { grep -i -F -- "$search" "$tmp" > "$tmp.next"; rc=$?; if [ "$rc" -eq 0 ]; then mv "$tmp.next" "$tmp"; else : > "$tmp"; rm -f "$tmp.next"; fi; }
+ start=$((offset + 1)); end=$((offset + limit)); sed -n "${start},${end}p" "$tmp"
+ rm -f "$tmp" "$tmp.next";;
+help|-h|--help|'') usage;;
+*) usage; exit 2;;
 esac
