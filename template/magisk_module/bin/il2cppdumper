@@ -38,7 +38,7 @@ status)
 logs)
  if [ "$1" = clear ]; then : > "$EVENT_LOG"; : > "$LOG_FILE"; rm -f "$EVENT_LOG".[1-3]; echo "Histórico unificado limpo."; exit 0
  elif [ "$1" = export ]; then
-  keyed="$DATA_DIR/logs/.export-keyed.$"
+  keyed="$DATA_DIR/logs/.export-keyed.$$"
   : > "$keyed"
   TAB=$(printf '\t')
   for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG" "$LOG_FILE"; do
@@ -78,7 +78,7 @@ logs)
   valid_number "$cutoff" || { echo "Este Android não oferece date -d compatível; filtro de período indisponível."; exit 1; }
  fi
  [ "$limit" -ge 1 ] && [ "$limit" -le 500 ] || { echo "Limite permitido: 1-500"; exit 2; }
- tmp="$DATA_DIR/logs/.query.$"; keyed="$DATA_DIR/logs/.query-keyed.$"; : > "$tmp"; : > "$keyed"
+ tmp="$DATA_DIR/logs/.query.$$"; keyed="$DATA_DIR/logs/.query-keyed.$$"; : > "$tmp"; : > "$keyed"
  TAB=$(printf '\t')
  for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG" "$LOG_FILE"; do
   [ -f "$f" ] || continue
