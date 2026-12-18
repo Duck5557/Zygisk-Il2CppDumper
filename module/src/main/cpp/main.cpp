@@ -13,67 +13,120 @@
 
 using zygisk::Api;
 using zygisk::AppSpecializeArgs;
-using zygisk::ServerSpecializeArgs;
 
 class MyModule : public zygisk::ModuleBase {
 public:
-    void onLoad(Api *api, JNIEnv *env) override {
-        this->api = api;
-        this->env = env;
+    void onLoad(Api *moduleApi, JNIEnv *jniEnv) override {
+        api = moduleApi;
+        env = jniEnv;
     }
 
     void preAppSpecialize(AppSpecializeArgs *args) override {
-        auto package_name = env->GetStringUTFChars(args->nice_name, nullptr);
-        auto app_data_dir = env->GetStringUTFChars(args->app_data_dir, nullptr);
-        preSpecialize(package_name, app_data_dir);
-        env->ReleaseStringUTFChars(args->nice_name, package_name);
-        env->ReleaseStringUTFChars(args->app_data_dir, app_data_dir);
+        if (api == nullptr || env == nullptr || args == nullptr ||
+            args->nice_name == nullptr || args->app_data_dir == nullptr) {
+            LOGE("Invalid specialization context");
+            return;
+        }
+
+        const char *packageName = env->GetStringUTFChars(args->nice_name, nullptr);
+        if (packageName == nullptr) {
+            LOGE("Unable to read process package name");
+            return;
+        }
+
+        const char *appDataDir = env->GetStringUTFChars(args->app_data_dir, nullptr);
+        if (appDataDir == nullptr) {
+            env->ReleaseStringUTFChars(args->nice_name, packageName);
+            LOGE("Unable to read application data directory");
+            return;
+        }
+
+        preSpecialize(packageName, appDataDir);
+
+        env->ReleaseStringUTFChars(args->app_data_dir, appDataDir);
+        env->ReleaseStringUTFChars(args->nice_name, packageName);
     }
 
     void postAppSpecialize(const AppSpecializeArgs *) override {
-        if (enable_hack) {
-            std::thread hack_thread(hack_prepare, game_data_dir, data, length);
-            hack_thread.detach();
+        if (!enable_hack || game_data_dir == nullptr) {
+            return;
+        }
+
+        try {
+            std::thread(hack_prepare, game_data_dir, data, length).detach();
+        } catch (...) {
+            LOGE("Unable to start dump worker thread");
+            if (data != nullptr && data != MAP_FAILED && length > 0) {
+                munmap(data, length);
+                data = nullptr;
+                length = 0;
+            }
         }
     }
 
 private:
-    Api *api;
-    JNIEnv *env;
-    bool enable_hack;
-    char *game_data_dir;
-    void *data;
-    size_t length;
+    Api *api = nullptr;
+    JNIEnv *env = nullptr;
+    bool enable_hack = false;
+    char *game_data_dir = nullptr;
+    void *data = nullptr;
+    size_t length = 0;
 
-    void preSpecialize(const char *package_name, const char *app_data_dir) {
-        if (strcmp(package_name, GamePackageName) == 0) {
-            LOGI("detect game: %s", package_name);
-            enable_hack = true;
-            game_data_dir = new char[strlen(app_data_dir) + 1];
-            strcpy(game_data_dir, app_data_dir);
-
-#if defined(__i386__)
-            auto path = "zygisk/armeabi-v7a.so";
-#endif
-#if defined(__x86_64__)
-            auto path = "zygisk/arm64-v8a.so";
-#endif
-#if defined(__i386__) || defined(__x86_64__)
-            int dirfd = api->getModuleDir();
-            int fd = openat(dirfd, path, O_RDONLY);
-            if (fd != -1) {
-                struct stat sb{};
-                fstat(fd, &sb);
-                length = sb.st_size;
-                data = mmap(nullptr, length, PROT_READ, MAP_PRIVATE, fd, 0);
-                close(fd);
-            } else {
-                LOGW("Unable to open arm file");
-            }
-#endif
-        } else {
-            api->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
+    void preSpecialize(const char *packageName, const char *appDataDir) {
+        if (packageName == nullptr || appDataDir == nullptr || api == nullptr) {
+            return;
         }
+
+        if (strcmp(packageName, GamePackageName) != 0) {
+            api->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
+            return;
+        }
+
+        LOGI("Detected target game: %s", packageName);
+        enable_hack = true;
+
+        const size_t dirLength = strlen(appDataDir);
+        game_data_dir = new char[dirLength + 1];
+        memcpy(game_data_dir, appDataDir, dirLength + 1);
+
+#if defined(__i386__) || defined(__x86_64__)
+#if defined(__i386__)
+        constexpr const char *bridgeLibraryPath = "zygisk/armeabi-v7a.so";
+#else
+        constexpr const char *bridgeLibraryPath = "zygisk/arm64-v8a.so";
+#endif
+        const int moduleDirFd = api->getModuleDir();
+        if (moduleDirFd < 0) {
+            LOGW("Unable to access module directory");
+            return;
+        }
+
+        const int libraryFd = openat(moduleDirFd, bridgeLibraryPath, O_RDONLY | O_CLOEXEC);
+        close(moduleDirFd);
+        if (libraryFd < 0) {
+            LOGW("Unable to open native bridge library: %s", bridgeLibraryPath);
+            return;
+        }
+
+        struct stat fileStat {};
+        if (fstat(libraryFd, &fileStat) != 0 || !S_ISREG(fileStat.st_mode) ||
+            fileStat.st_size <= 0) {
+            LOGE("Native bridge library has invalid file metadata");
+            close(libraryFd);
+            return;
+        }
+
+        length = static_cast<size_t>(fileStat.st_size);
+        data = mmap(nullptr, length, PROT_READ, MAP_PRIVATE, libraryFd, 0);
+        close(libraryFd);
+
+        if (data == MAP_FAILED) {
+            LOGE("Unable to map native bridge library");
+            data = nullptr;
+            length = 0;
+            return;
+        }
+#endif
     }
 };
 
