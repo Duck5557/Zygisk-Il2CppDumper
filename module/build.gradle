@@ -1,7 +1,6 @@
 import org.apache.tools.ant.filters.FixCrLfFilter
 
 import java.nio.file.Files
-import java.nio.file.Paths
 
 plugins {
     id 'com.android.library'
@@ -35,10 +34,6 @@ android {
             version "3.22.1"
         }
     }
-}
-
-repositories {
-    mavenLocal()
 }
 
 afterEvaluate {
