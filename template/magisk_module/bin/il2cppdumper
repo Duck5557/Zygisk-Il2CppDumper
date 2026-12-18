@@ -73,7 +73,7 @@ logs)
  cutoff=
  if [ "$period" != all ]; then
   command -v date >/dev/null 2>&1 || { echo "date indisponível para filtrar por período"; exit 1; }
-  days=\${period%d}
+  days=${period%d}
   cutoff=$(date -d "$days days ago" +%s 2>/dev/null) || cutoff=
   valid_number "$cutoff" || { echo "Este Android não oferece date -d compatível; filtro de período indisponível."; exit 1; }
  fi
