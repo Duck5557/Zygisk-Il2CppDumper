@@ -7,6 +7,13 @@ on:
         description: "Package name of the target game (example: com.example.game)"
         required: true
         type: string
+  push:
+    branches:
+      - master
+      - "improve/**"
+  pull_request:
+    branches:
+      - master
 
 permissions:
   contents: read
@@ -25,7 +32,7 @@ jobs:
 
       - name: Validate package name and configure target
         env:
-          PACKAGE_NAME: ${{ inputs.package_name }}
+          PACKAGE_NAME: ${{ inputs.package_name || 'com.game.packagename' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -35,7 +42,7 @@ jobs:
           from pathlib import Path
 
           package = os.environ.get("PACKAGE_NAME", "").strip()
-          pattern = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$")
+          pattern = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$")
           if not pattern.fullmatch(package):
               raise SystemExit(
                   "Invalid package name. Use dot-separated Java identifiers, "
