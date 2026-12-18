@@ -69,8 +69,8 @@ logs)
   esac
  done
  valid_number "$limit" && valid_number "$offset" || { echo "limit/offset devem ser números"; exit 2; }
- [ "\${#limit}" -le 3 ] && [ "\${#offset}" -le 9 ] || { echo "limit/offset excedem o tamanho permitido"; exit 2; }
- [ -z "$pid" ] || { valid_number "$pid" && [ "\${#pid}" -le 10 ]; } || { echo "PID inválido"; exit 2; }
+ [ "${#limit}" -le 3 ] && [ "${#offset}" -le 9 ] || { echo "limit/offset excedem o tamanho permitido"; exit 2; }
+ [ -z "$pid" ] || { valid_number "$pid" && [ "${#pid}" -le 10 ]; } || { echo "PID inválido"; exit 2; }
  [ -z "$package" ] || valid_package "$package" || { echo "Package inválido"; exit 2; }
  case "$level" in ''|DEBUG|INFO|WARN|ERROR|FATAL) ;; *) echo "Nível inválido"; exit 2;; esac
  case "$source" in ''|cli|module) ;; *) echo "Origem inválida: use cli ou module"; exit 2;; esac
