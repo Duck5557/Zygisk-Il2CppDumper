@@ -43,7 +43,7 @@ diagnose)
  if [ -x "$MODDIR/bin/il2cppdumper" ]; then printf 'cli\tOK\tExecutável\n'; else printf 'cli\tFAIL\tCLI ausente ou sem permissão de execução\n'; fi
  if [ -r "$MODDIR/lib/log.sh" ]; then printf 'logger\tOK\tBiblioteca de logs legível\n'; else printf 'logger\tFAIL\tlib/log.sh ausente ou ilegível\n'; fi
  if [ -r "$TARGETS" ] && [ -w "$TARGETS" ]; then printf 'targets\tOK\tArquivo de alvos legível e gravável\n'; elif [ -r "$TARGETS" ]; then printf 'targets\tWARN\tArquivo de alvos somente leitura\n'; else printf 'targets\tFAIL\ttargets.conf ausente ou ilegível\n'; fi
- if mkdir "$DATA_DIR/.diagnose.$" 2>/dev/null; then rmdir "$DATA_DIR/.diagnose.$" 2>/dev/null; printf 'storage\tOK\tDiretório de dados gravável\n'; else printf 'storage\tFAIL\tNão foi possível gravar em %s\n' "$DATA_DIR"; fi
+ if mkdir "$DATA_DIR/.diagnose.$$" 2>/dev/null; then rmdir "$DATA_DIR/.diagnose.$$" 2>/dev/null; printf 'storage\tOK\tDiretório de dados gravável\n'; else printf 'storage\tFAIL\tNão foi possível gravar em %s\n' "$DATA_DIR"; fi
  if command -v logcat >/dev/null 2>&1; then printf 'logcat_binary\tOK\tlogcat disponível\n'; else printf 'logcat_binary\tWARN\tlogcat não encontrado no PATH\n'; fi
  if [ -f "$DATA_DIR/logcat.pid" ]; then
   collector_pid=$(cat "$DATA_DIR/logcat.pid" 2>/dev/null)
