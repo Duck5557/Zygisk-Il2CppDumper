@@ -48,19 +48,8 @@ public:
     }
 
     void postAppSpecialize(const AppSpecializeArgs *) override {
-        if (!enable_hack || game_data_dir == nullptr) {
-            return;
-        }
-
-        try {
+        if (enable_hack && game_data_dir != nullptr) {
             std::thread(hack_prepare, game_data_dir, data, length).detach();
-        } catch (...) {
-            LOGE("Unable to start dump worker thread");
-            if (data != nullptr && data != MAP_FAILED && length > 0) {
-                munmap(data, length);
-                data = nullptr;
-                length = 0;
-            }
         }
     }
 
@@ -124,7 +113,6 @@ private:
             LOGE("Unable to map native bridge library");
             data = nullptr;
             length = 0;
-            return;
         }
 #endif
     }
