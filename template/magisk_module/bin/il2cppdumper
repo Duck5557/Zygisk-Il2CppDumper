@@ -12,7 +12,7 @@ Il2CppDumper module CLI
  apps [filter]
  status
  logs [--level LEVEL] [--package PKG] [--pid PID] [--source SOURCE] [--search TEXT] [--period all|1d|7d|30d] [--limit N] [--offset N]
- logs clear | export <file>
+ logs clear | export <file> | stats
 EOF
 }
 valid_package() { case "$1" in ''|.*|*.|*..*|*[!A-Za-z0-9_.]*) return 1;; esac; }
@@ -54,6 +54,38 @@ logs)
   done
   sort -r -t "$TAB" -k1,1 "$keyed" | cut -f2-
   rm -f "$keyed"; exit 0; fi
+ elif [ "$1" = stats ]; then
+  stats_tmp="$DATA_DIR/logs/.stats.$"
+  : > "$stats_tmp"
+  for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG" "$LOG_FILE"; do
+   [ -f "$f" ] || continue
+   while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    if [ "$f" = "$LOG_FILE" ]; then
+     case "$line" in *'"source":'*) normalized="$line";; *) normalized=$(printf '%s\n' "$line" | sed 's/^{/{"source":"module",/');; esac
+    else normalized="$line"; fi
+    level=$(printf '%s\n' "$normalized" | sed -n 's/.*"level":"\([^"]*\)".*/\1/p')
+    if [ -z "$level" ]; then
+     priority=$(printf '%s\n' "$normalized" | sed -n 's/.*"priority":"\([^"]*\)".*/\1/p')
+     [ -n "$priority" ] || priority=$(printf '%s\n' "$normalized" | sed -n 's/.*"priority":\([0-9][0-9]*\).*/\1/p')
+     case "$priority" in V|VERBOSE|2|D|DEBUG|3) level=DEBUG;; I|INFO|4) level=INFO;; W|WARN|5) level=WARN;; E|ERROR|6) level=ERROR;; F|FATAL|ASSERT|7) level=FATAL;; *) level=UNKNOWN;; esac
+    fi
+    source=$(printf '%s\n' "$normalized" | sed -n 's/.*"source":"\([^"]*\)".*/\1/p')
+    [ -n "$source" ] || source=module
+    package=$(printf '%s\n' "$normalized" | sed -n 's/.*"package":"\([^"]*\)".*/\1/p')
+    [ -n "$package" ] || package=unknown
+    printf '%s\t%s\t%s\n' "$level" "$source" "$package" >> "$stats_tmp"
+   done < "$f"
+  done
+  awk -F '\t' 'BEGIN { OFS="\t" }
+   { total++; levels[$1]++; sources[$2]++; packages[$3]++ }
+   END {
+    print "total", total+0
+    for (k in levels) print "level", k, levels[k]
+    for (k in sources) print "source", k, sources[k]
+    for (k in packages) print "package", k, packages[k]
+   }' "$stats_tmp" | sort
+  rm -f "$stats_tmp"; exit 0; fi
  level= package= pid= source= search= period=all limit=100 offset=0
  while [ "$#" -gt 0 ]; do
   case "$1" in

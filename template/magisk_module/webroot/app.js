@@ -21,6 +21,15 @@ function normalizeLog(o,line){
  return{raw:line,timestamp:o.timestamp||o.time||'',level:levels[priority]||priority,source:o.source||'module',package:o.package||o.packageName||'',pid:o.pid==null?'':o.pid,tid:o.tid==null?'':o.tid,component:o.component||o.tag||o.logger||'Zygisk-Il2CppDumper',message:o.message==null?(o.msg==null?line:o.msg):o.message};
 }
 function parseLines(raw){return raw.split(/\r?\n/).filter(Boolean).map(line=>{try{return normalizeLog(JSON.parse(line),line)}catch(e){return normalizeLog({},line)}})}
+function renderLogStats(raw){
+ const rows=raw.split(/\r?\n/).filter(Boolean).map(line=>line.split('\t'));
+ const total=rows.find(x=>x[0]==='total');
+ const groups={level:[],source:[],package:[]};
+ rows.forEach(x=>{if(groups[x[0]])groups[x[0]].push({name:x[1],count:Number(x[2]||0)})});
+ const section=(title,items)=>'<div class="statgroup"><h3>'+title+'</h3>'+(items.length?items.sort((a,b)=>b.count-a.count).map(x=>'<div class="statrow"><span>'+esc(x.name)+'</span><b>'+x.count+'</b></div>').join(''):'<div class="muted">Sem dados</div>')+'</div>';
+ $('logStats').innerHTML='<div class="stats-total"><strong>'+esc(total?total[1]:'0')+'</strong><span>registros em todo o histórico</span></div>'+section('Por nível',groups.level)+section('Por origem',groups.source)+section('Por aplicativo',groups.package);
+}
+async function refreshLogStats(){try{renderLogStats(await cli('logs stats'))}catch(e){$('logStats').innerHTML='<div class="notice">Não foi possível calcular estatísticas: '+esc(e.message)+'</div>'}}
 function showLogs(){
  const rows=state.logs;
  const start=state.page*state.pageSize,part=rows.slice(start,start+state.pageSize);
@@ -33,16 +42,16 @@ async function loadApps(){try{const raw=await cli('apps');state.apps=raw.split(/
 function renderApps(){const q=$('appSearch').value.toLowerCase();const items=state.apps.filter(x=>x.toLowerCase().includes(q));$('appsList').innerHTML=items.length?items.map(pkg=>{const enabled=state.targets.includes(pkg);return'<div class="rowitem"><span class="pkg">'+esc(pkg)+'</span><span><span class="pill '+(enabled?'':'off')+'">'+(enabled?'Ativo':'Inativo')+'</span> <button class="ghost" data-pkg="'+esc(pkg)+'" data-action="'+(enabled?'remove':'add')+'">'+(enabled?'Desativar':'Ativar')+'</button></span></div>'}).join(''):'<div class="empty">Nenhum aplicativo encontrado.</div>'}
 async function mutate(pkg,action){try{await cli('target '+action+' '+pkg);await refreshTargets();renderApps()}catch(e){alert(e.message)}}
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));['dashboard','apps','logs'].forEach(id=>$(id).classList.toggle('hidden',id!==b.dataset.tab));if(b.dataset.tab==='logs')refreshLogs()}));
-$('refreshAll').onclick=async()=>{await refreshTargets();await refreshLogs()};
+$('refreshAll').onclick=async()=>{await refreshTargets();await refreshLogs();await refreshLogStats()};
 $('loadApps').onclick=loadApps;$('appSearch').oninput=renderApps;
 $('appsList').addEventListener('click',e=>{const b=e.target.closest('button[data-pkg]');if(b)mutate(b.dataset.pkg,b.dataset.action)});
 $('addPackage').onclick=async()=>{const pkg=$('newPackage').value.trim();if(!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(pkg)){alert('Package name inválido.');return}await mutate(pkg,'add');$('newPackage').value=''};
-$('refreshLogs').onclick=()=>refreshLogs(false);$('prevLogs').onclick=()=>{if(state.page>0){state.page--;refreshLogs(false)}};$('nextLogs').onclick=()=>{state.page++;refreshLogs(false)};['logSearch','logPackage','logPid','logSource','logLevel','logPeriod'].forEach(id=>$(id).addEventListener('input',()=>refreshLogs(true)));
-$('clearLogs').onclick=async()=>{if(confirm('Apagar o histórico persistente de logs?')){try{await cli('logs clear');await refreshLogs()}catch(e){alert(e.message)}}};
+$('refreshLogs').onclick=()=>{refreshLogs(false);refreshLogStats()};$('prevLogs').onclick=()=>{if(state.page>0){state.page--;refreshLogs(false)}};$('nextLogs').onclick=()=>{state.page++;refreshLogs(false)};['logSearch','logPackage','logPid','logSource','logLevel','logPeriod'].forEach(id=>$(id).addEventListener('input',()=>refreshLogs(true)));
+$('clearLogs').onclick=async()=>{if(confirm('Apagar o histórico persistente de logs?')){try{await cli('logs clear');await refreshLogs();await refreshLogStats()}catch(e){alert(e.message)}}};
 function download(name,type,data){const a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=name;a.click();URL.revokeObjectURL(url)}
 $('exportTxt').onclick=async()=>{try{const raw=await cli('logs export');download('il2cppdumper-logs.jsonl','application/x-ndjson',raw)}catch(e){alert(e.message)}};
 $('exportJson').onclick=async()=>{try{const raw=await cli('logs export');const records=parseLines(raw).map(x=>({timestamp:x.timestamp,level:x.level,source:x.source,package:x.package||null,pid:x.pid,tid:x.tid,component:x.component,message:x.message}));download('il2cppdumper-logs.json','application/json',JSON.stringify(records,null,2))}catch(e){alert(e.message)}};
 $('liveToggle').onclick=()=>{state.live=!state.live;$('liveToggle').textContent='Acompanhamento: '+(state.live?'ligado':'desligado');if(state.timer)clearInterval(state.timer);if(state.live)state.timer=setInterval(refreshLogs,3000)};
 state.manager=detect();$('manager').textContent=state.manager||'Não detectado';$('connection').innerHTML=state.manager?'<b>Conectado · '+esc(state.manager)+'</b>':'API do gerenciador não detectada';
-refreshTargets();refreshLogs(true);
+refreshTargets();refreshLogs(true);refreshLogStats();
 })();
