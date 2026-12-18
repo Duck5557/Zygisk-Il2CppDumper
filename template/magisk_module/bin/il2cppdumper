@@ -1,0 +1,73 @@
+#!/system/bin/sh
+MODDIR=${0%/*}
+MODDIR=${MODDIR%/bin}
+DATA_DIR=/data/adb/zygisk-il2cppdumper
+LOG_FILE="$DATA_DIR/logs/module.jsonl"
+TARGETS="$MODDIR/targets.conf"
+mkdir -p "$DATA_DIR/logs" 2>/dev/null
+usage() {
+    cat <<'EOF'
+Il2CppDumper module CLI
+  target list
+  target add <package>
+  target remove <package>
+  target enable <package>
+  target disable <package>
+  apps [filter]
+  status
+  logs [search text]
+  logs clear
+  logs export <file>
+EOF
+}
+valid_package() {
+    case "$1" in
+        ''|.*|*.|*..*|*[!A-Za-z0-9_.]*) return 1 ;;
+    esac
+    return 0
+}
+[ -f "$TARGETS" ] || : > "$TARGETS"
+cmd="$1"; shift 2>/dev/null
+case "$cmd" in
+    target)
+        sub="$1"; pkg="$2"
+        case "$sub" in
+            list) grep -Ev '^[[:space:]]*(#|$)' "$TARGETS" || true ;;
+            add|enable)
+                valid_package "$pkg" || { echo "Pacote inválido"; exit 2; }
+                grep -Fxq "$pkg" "$TARGETS" || printf '%s\n' "$pkg" >> "$TARGETS"
+                echo "Alvo habilitado: $pkg"
+                ;;
+            remove|disable)
+                [ -n "$pkg" ] || { echo "Informe o pacote"; exit 2; }
+                tmp="$TARGETS.tmp"
+                grep -Fvx "$pkg" "$TARGETS" > "$tmp" || true
+                cat "$tmp" > "$TARGETS"; rm -f "$tmp"
+                echo "Alvo removido: $pkg"
+                ;;
+            *) usage; exit 2 ;;
+        esac
+        ;;
+    apps)
+        if command -v pm >/dev/null 2>&1; then
+            pm list packages | sed 's/^package://' | grep -i "$1"
+        else
+            echo "pm indisponível; execute no Android com root."; exit 1
+        fi
+        ;;
+    status)
+        echo "Módulo: $MODDIR"
+        echo "Alvos habilitados: $(grep -cEv '^[[:space:]]*(#|$)' "$TARGETS" 2>/dev/null)"
+        echo "Histórico: $LOG_FILE"
+        [ -f "$LOG_FILE" ] && ls -l "$LOG_FILE" || echo "Ainda não há logs."
+        ;;
+    logs)
+        case "$1" in
+            clear) : > "$LOG_FILE"; echo "Histórico limpo." ;;
+            export) [ -n "$2" ] || { echo "Informe o caminho de destino"; exit 2; }; cp "$LOG_FILE" "$2" ;;
+            *) [ -f "$LOG_FILE" ] || exit 0; if [ -n "$1" ]; then grep -i "$1" "$LOG_FILE"; else cat "$LOG_FILE"; fi ;;
+        esac
+        ;;
+    help|-h|--help|'') usage ;;
+    *) usage; exit 2 ;;
+esac

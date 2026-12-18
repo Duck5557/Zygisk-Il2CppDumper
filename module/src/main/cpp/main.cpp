@@ -6,13 +6,56 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <cinttypes>
+#include <cstdio>
+#include <cstdlib>
 #include "hack.h"
 #include "zygisk.hpp"
-#include "game.h"
 #include "log.h"
 
 using zygisk::Api;
 using zygisk::AppSpecializeArgs;
+
+static bool isConfiguredTarget(Api *api, const char *packageName) {
+    if (api == nullptr || packageName == nullptr || packageName[0] == '\0') return false;
+    const int moduleDirFd = api->getModuleDir();
+    if (moduleDirFd < 0) {
+        LOGE("Unable to access module directory while loading targets");
+        return false;
+    }
+    const int configFd = openat(moduleDirFd, "targets.conf", O_RDONLY | O_CLOEXEC);
+    close(moduleDirFd);
+    if (configFd < 0) {
+        LOGW("targets.conf is missing or unreadable; no apps will be selected");
+        return false;
+    }
+
+    FILE *config = fdopen(configFd, "r");
+    if (config == nullptr) {
+        close(configFd);
+        LOGE("Unable to read targets.conf");
+        return false;
+    }
+
+    char *line = nullptr;
+    size_t capacity = 0;
+    bool matched = false;
+    while (getline(&line, &capacity, config) >= 0) {
+        char *start = line;
+        while (*start == ' ' || *start == '\t') ++start;
+        char *end = start + strlen(start);
+        while (end > start && (end[-1] == '\n' || end[-1] == '\r' ||
+                               end[-1] == ' ' || end[-1] == '\t')) --end;
+        *end = '\0';
+        if (*start == '\0' || *start == '#') continue;
+        if (strcmp(start, packageName) == 0) {
+            matched = true;
+            break;
+        }
+    }
+    free(line);
+    fclose(config);
+    return matched;
+}
 
 class MyModule : public zygisk::ModuleBase {
 public:
@@ -62,16 +105,14 @@ private:
     size_t length = 0;
 
     void preSpecialize(const char *packageName, const char *appDataDir) {
-        if (packageName == nullptr || appDataDir == nullptr || api == nullptr) {
-            return;
-        }
+        if (packageName == nullptr || appDataDir == nullptr || api == nullptr) return;
 
-        if (strcmp(packageName, GamePackageName) != 0) {
+        if (!isConfiguredTarget(api, packageName)) {
             api->setOption(zygisk::Option::DLCLOSE_MODULE_LIBRARY);
             return;
         }
 
-        LOGI("Detected target game: %s", packageName);
+        LOGI("Configured target selected: %s", packageName);
         enable_hack = true;
 
         const size_t dirLength = strlen(appDataDir);
