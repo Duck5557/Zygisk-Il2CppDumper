@@ -54,7 +54,7 @@ logs)
   done
   sort -r -t "$TAB" -k1,1 "$keyed" | cut -f2-
   rm -f "$keyed"; exit 0; fi
- elif [ "$1" = stats ]; then
+ if [ "$1" = stats ]; then
   stats_tmp="$DATA_DIR/logs/.stats.$"
   : > "$stats_tmp"
   for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG" "$LOG_FILE"; do
