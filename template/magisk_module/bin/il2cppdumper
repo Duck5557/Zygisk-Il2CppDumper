@@ -2,7 +2,9 @@
 MODDIR=${0%/*}
 MODDIR=${MODDIR%/bin}
 DATA_DIR=/data/adb/zygisk-il2cppdumper
-LOG_FILE="$DATA_DIR/logs/module.jsonl"\nEVENT_LOG="$DATA_DIR/logs/events.jsonl"\n. "$MODDIR/lib/log.sh"
+LOG_FILE="$DATA_DIR/logs/module.jsonl"
+EVENT_LOG="$DATA_DIR/logs/events.jsonl"
+. "$MODDIR/lib/log.sh"
 TARGETS="$MODDIR/targets.conf"
 mkdir -p "$DATA_DIR/logs" 2>/dev/null
 usage() {
@@ -35,15 +37,18 @@ case "$cmd" in
             list) grep -Ev '^[[:space:]]*(#|$)' "$TARGETS" || true ;;
             add|enable)
                 valid_package "$pkg" || { echo "Pacote inválido"; exit 2; }
-                grep -Fxq "$pkg" "$TARGETS" || printf '%s\n' "$pkg" >> "$TARGETS"
-                il2cpp_log INFO target "$pkg" "Alvo habilitado"\n                echo "Alvo habilitado: $pkg"
+                grep -Fxq "$pkg" "$TARGETS" || printf '%s
+' "$pkg" >> "$TARGETS"
+                il2cpp_log INFO target "$pkg" "Alvo habilitado"
+                echo "Alvo habilitado: $pkg"
                 ;;
             remove|disable)
                 [ -n "$pkg" ] || { echo "Informe o pacote"; exit 2; }
                 tmp="$TARGETS.tmp"
                 grep -Fvx "$pkg" "$TARGETS" > "$tmp" || true
                 cat "$tmp" > "$TARGETS"; rm -f "$tmp"
-                il2cpp_log INFO target "$pkg" "Alvo removido/desativado"\n                echo "Alvo removido: $pkg"
+                il2cpp_log INFO target "$pkg" "Alvo removido/desativado"
+                echo "Alvo removido: $pkg"
                 ;;
             *) usage; exit 2 ;;
         esac
