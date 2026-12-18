@@ -11,7 +11,7 @@ Il2CppDumper module CLI
  target list | add <package> | remove <package> | enable <package> | disable <package>
  apps [filter]
  status
- diagnose
+ diagnose | report
  logs [--level LEVEL] [--package PKG] [--pid PID] [--source SOURCE] [--search TEXT] [--period all|1d|7d|30d] [--limit N] [--offset N]
  logs clear | export <file> | stats
 EOF
@@ -36,6 +36,48 @@ status)
  echo "Módulo: $MODDIR"; echo "Alvos habilitados: $(grep -cEv '^[[:space:]]*(#|$)' "$TARGETS" 2>/dev/null)"
  echo "Log do módulo: $LOG_FILE"; [ -f "$LOG_FILE" ] && ls -l "$LOG_FILE" || echo "Ainda não há logs do módulo."
  echo "Eventos CLI: $EVENT_LOG"; [ -f "$EVENT_LOG" ] && ls -l "$EVENT_LOG" || echo "Ainda não há eventos CLI.";;
+report)
+ TS=$(date '+%Y-%m-%d %H:%M:%S %z' 2>/dev/null); [ -n "$TS" ] || TS=unknown
+ prop() { getprop "$1" 2>/dev/null | sed -n '1p'; }
+ module_version=$(sed -n 's/^version=//p' "$MODDIR/module.prop" 2>/dev/null | sed -n '1p')
+ module_code=$(sed -n 's/^versionCode=//p' "$MODDIR/module.prop" 2>/dev/null | sed -n '1p')
+ module_name=$(sed -n 's/^name=//p' "$MODDIR/module.prop" 2>/dev/null | sed -n '1p')
+ [ -n "$module_name" ] || module_name=Il2CppDumper
+ [ -n "$module_version" ] || module_version=unknown
+ [ -n "$module_code" ] || module_code=unknown
+ echo "RELATORIO DE DIAGNOSTICO - $module_name"
+ echo "Gerado em: $TS"
+ echo "Versao: $module_version (code $module_code)"
+ echo
+ echo "[AMBIENTE]"
+ echo "Android release: $(prop ro.build.version.release)"
+ echo "Android API: $(prop ro.build.version.sdk)"
+ echo "Fabricante: $(prop ro.product.manufacturer)"
+ echo "Modelo: $(prop ro.product.model)"
+ echo "ABI principal: $(prop ro.product.cpu.abi)"
+ echo "ABI secundarias: $(prop ro.product.cpu.abilist)"
+ echo "Kernel: $(uname -sr 2>/dev/null)"
+ echo "Arquitetura do shell: $(uname -m 2>/dev/null)"
+ echo
+ echo "[GERENCIADOR E FERRAMENTAS]"
+ if [ -x /data/adb/magisk/magisk ] || command -v magisk >/dev/null 2>&1; then manager=Magisk
+ elif command -v ksud >/dev/null 2>&1; then manager=KernelSU
+ elif command -v apd >/dev/null 2>&1; then manager=APatch
+ else manager=nao_identificado; fi
+ echo "Gerenciador detectado: $manager (heuristico)"
+ for tool in magisk ksud apd logcat toybox busybox getprop; do
+  path=$(command -v "$tool" 2>/dev/null)
+  [ -n "$path" ] || path=indisponivel
+  echo "$tool: $path"
+ done
+ echo
+ echo "[VERIFICACOES]"
+ "$MODDIR/bin/il2cppdumper" diagnose 2>&1
+ echo
+ echo "[PRIVACIDADE]"
+ echo "Relatorio omitindo serial, IMEI, fingerprint completo, tokens e conteudo integral dos logs."
+ echo "A deteccao do gerenciador nao confirma que Zygisk ou a injecao estejam ativos."
+ exit 0;;
 diagnose)
  printf 'check\tstatus\tdetail\n'
  if command -v id >/dev/null 2>&1 && [ "$(id -u 2>/dev/null)" = 0 ]; then printf 'root\tOK\tUID 0\n'; else printf 'root\tFAIL\tCLI não está executando como root\n'; fi

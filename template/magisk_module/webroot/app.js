@@ -56,6 +56,7 @@ async function mutate(pkg,action){try{await cli('target '+action+' '+pkg);await 
 document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));['dashboard','apps','logs','diagnostics'].forEach(id=>$(id).classList.toggle('hidden',id!==b.dataset.tab));if(b.dataset.tab==='logs'){refreshLogs();refreshLogStats()}if(b.dataset.tab==='diagnostics')runDiagnostics()}));
 $('refreshAll').onclick=async()=>{await refreshTargets();await refreshLogs();await refreshLogStats()};
 $('runDiagnostics').onclick=runDiagnostics;
+$('exportDiagnosticReport').onclick=async()=>{const b=$('exportDiagnosticReport');b.disabled=true;try{const raw=await cli('report');download('il2cppdumper-diagnostic-report.txt','text/plain;charset=utf-8',raw)}catch(e){alert('Falha ao exportar relatório: '+e.message)}finally{b.disabled=false}};
 $('loadApps').onclick=loadApps;$('appSearch').oninput=renderApps;
 $('appsList').addEventListener('click',e=>{const b=e.target.closest('button[data-pkg]');if(b)mutate(b.dataset.pkg,b.dataset.action)});
 $('addPackage').onclick=async()=>{const pkg=$('newPackage').value.trim();if(!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(pkg)){alert('Package name inválido.');return}await mutate(pkg,'add');$('newPackage').value=''};
