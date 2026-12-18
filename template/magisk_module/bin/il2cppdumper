@@ -38,27 +38,22 @@ status)
 logs)
  if [ "$1" = clear ]; then : > "$EVENT_LOG"; : > "$LOG_FILE"; rm -f "$EVENT_LOG".[1-3]; echo "Histórico unificado limpo."; exit 0
  elif [ "$1" = export ]; then
-  history="$DATA_DIR/logs/.export.$"; keyed="$DATA_DIR/logs/.export-keyed.$"
-  : > "$history"; : > "$keyed"
+  keyed="$DATA_DIR/logs/.export-keyed.$"
+  : > "$keyed"
+  TAB=$(printf '\t')
   for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG" "$LOG_FILE"; do
    [ -f "$f" ] || continue
-   if [ "$f" = "$LOG_FILE" ]; then
-    while IFS= read -r line || [ -n "$line" ]; do
-     [ -n "$line" ] || continue
-     case "$line" in *'"source":'*) normalized="$line";; *) normalized=$(printf '%s\\n' "$line" | sed 's/^{/{"source":"module",/');; esac
-     ts=$(printf '%s\\n' "$normalized" | sed -n 's/.*"timestamp":"\\([^"]*\\)".*/\\1/p')
-     printf '%s\\t%s\\n' "$ts" "$normalized" >> "$keyed"
-    done < "$f"
-   else
-    while IFS= read -r line || [ -n "$line" ]; do
-     [ -n "$line" ] || continue
-     ts=$(printf '%s\\n' "$line" | sed -n 's/.*"timestamp":"\\([^"]*\\)".*/\\1/p')
-     printf '%s\\t%s\\n' "$ts" "$line" >> "$keyed"
-    done < "$f"
-   fi
+   while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    if [ "$f" = "$LOG_FILE" ]; then
+     case "$line" in *'"source":'*) normalized="$line";; *) normalized=$(printf '%s\n' "$line" | sed 's/^{/{"source":"module",/');; esac
+    else normalized="$line"; fi
+    ts=$(printf '%s\n' "$normalized" | sed -n 's/.*"timestamp":"\([^"]*\)".*/\1/p')
+    printf '%s\t%s\n' "$ts" "$normalized" >> "$keyed"
+   done < "$f"
   done
-  sort -r -t "$(printf '\\t')" -k1,1 "$keyed" | cut -f2-
-  rm -f "$history" "$keyed"; exit 0; fi
+  sort -r -t "$TAB" -k1,1 "$keyed" | cut -f2-
+  rm -f "$keyed"; exit 0; fi
  level= package= pid= source= search= limit=100 offset=0
  while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -75,18 +70,19 @@ logs)
  valid_number "$limit" && valid_number "$offset" || { echo "limit/offset devem ser números"; exit 2; }
  [ "$limit" -ge 1 ] && [ "$limit" -le 500 ] || { echo "Limite permitido: 1-500"; exit 2; }
  tmp="$DATA_DIR/logs/.query.$"; keyed="$DATA_DIR/logs/.query-keyed.$"; : > "$tmp"; : > "$keyed"
+ TAB=$(printf '\t')
  for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG" "$LOG_FILE"; do
   [ -f "$f" ] || continue
   while IFS= read -r line || [ -n "$line" ]; do
    [ -n "$line" ] || continue
    if [ "$f" = "$LOG_FILE" ]; then
-    case "$line" in *'"source":'*) normalized="$line";; *) normalized=$(printf '%s\\n' "$line" | sed 's/^{/{"source":"module",/');; esac
+    case "$line" in *'"source":'*) normalized="$line";; *) normalized=$(printf '%s\n' "$line" | sed 's/^{/{"source":"module",/');; esac
    else normalized="$line"; fi
-   ts=$(printf '%s\\n' "$normalized" | sed -n 's/.*"timestamp":"\\([^"]*\\)".*/\\1/p')
-   printf '%s\\t%s\\n' "$ts" "$normalized" >> "$keyed"
+   ts=$(printf '%s\n' "$normalized" | sed -n 's/.*"timestamp":"\([^"]*\)".*/\1/p')
+   printf '%s\t%s\n' "$ts" "$normalized" >> "$keyed"
   done < "$f"
  done
- sort -r -t "$(printf '\\t')" -k1,1 "$keyed" | cut -f2- > "$tmp"
+ sort -r -t "$TAB" -k1,1 "$keyed" | cut -f2- > "$tmp"
  rm -f "$keyed"
  [ -z "$level" ] || filter_file '"level":"'"$level"'"' "$tmp"
  [ -z "$package" ] || filter_file '"package":"'"$package"'"' "$tmp"
