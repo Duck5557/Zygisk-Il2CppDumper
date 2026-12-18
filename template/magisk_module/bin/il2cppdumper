@@ -37,7 +37,7 @@ status)
  echo "Eventos CLI: $EVENT_LOG"; [ -f "$EVENT_LOG" ] && ls -l "$EVENT_LOG" || echo "Ainda não há eventos CLI.";;
 logs)
  if [ "$1" = clear ]; then : > "$EVENT_LOG"; : > "$LOG_FILE"; rm -f "$EVENT_LOG".[1-3]; echo "Histórico unificado limpo."; exit 0
- elif [ "$1" = export ]; then for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG" "$LOG_FILE"; do [ ! -f "$f" ] || { if [ "$f" = "$LOG_FILE" ]; then sed "s/^{/{\\"source\\":\\"module\\",/" "$f"; else cat "$f"; fi; }; done; exit 0; fi
+ elif [ "$1" = export ]; then for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG" "$LOG_FILE"; do [ ! -f "$f" ] || { if [ "$f" = "$LOG_FILE" ]; then sed 's/^{/{"source":"module",/' "$f"; else cat "$f"; fi; }; done; exit 0; fi
  level= package= pid= source= search= limit=100 offset=0
  while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -55,7 +55,7 @@ logs)
  [ "$limit" -ge 1 ] && [ "$limit" -le 500 ] || { echo "Limite permitido: 1-500"; exit 2; }
  tmp="$DATA_DIR/logs/.query.$$"; : > "$tmp"
  for f in "$EVENT_LOG.3" "$EVENT_LOG.2" "$EVENT_LOG.1" "$EVENT_LOG"; do [ ! -f "$f" ] || cat "$f" >> "$tmp"; done
- if [ -f "$LOG_FILE" ]; then sed "s/^{/{\\"source\\":\\"module\\",/" "$LOG_FILE" >> "$tmp"; fi
+ if [ -f "$LOG_FILE" ]; then sed 's/^{/{"source":"module",/' "$LOG_FILE" >> "$tmp"; fi
  [ -z "$level" ] || filter_file '"level":"'"$level"'"' "$tmp"
  [ -z "$package" ] || filter_file '"package":"'"$package"'"' "$tmp"
  [ -z "$pid" ] || filter_file '"pid":'"$pid"',' "$tmp"
