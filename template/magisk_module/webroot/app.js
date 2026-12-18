@@ -21,6 +21,18 @@ function normalizeLog(o,line){
  return{raw:line,timestamp:o.timestamp||o.time||'',level:levels[priority]||priority,source:o.source||'module',package:o.package||o.packageName||'',pid:o.pid==null?'':o.pid,tid:o.tid==null?'':o.tid,component:o.component||o.tag||o.logger||'Zygisk-Il2CppDumper',message:o.message==null?(o.msg==null?line:o.msg):o.message};
 }
 function parseLines(raw){return raw.split(/\r?\n/).filter(Boolean).map(line=>{try{return normalizeLog(JSON.parse(line),line)}catch(e){return normalizeLog({},line)}})}
+async function runDiagnostics(){
+ const host=$('diagnosticResults');
+ host.innerHTML='<div class="muted">Executando verificações…</div>';
+ try{
+  const raw=await cli('diagnose');
+  const rows=raw.split(/\r?\n/).filter(Boolean).slice(1).map(line=>line.split('\t'));
+  host.innerHTML=rows.map(r=>{
+   const status=r[1]||'INFO',cls=status==='OK'?'ok':status==='FAIL'?'fail':status==='WARN'?'warn':'info';
+   return '<div class="diagrow"><span class="diagstatus '+cls+'">'+esc(status)+'</span><b>'+esc(r[0])+'</b><span>'+esc(r.slice(2).join(' '))+'</span></div>';
+  }).join('')||'<div class="empty">Nenhum resultado retornado.</div>';
+ }catch(e){host.innerHTML='<div class="notice">'+esc(e.message)+'</div>'}
+}
 function renderLogStats(raw){
  const rows=raw.split(/\r?\n/).filter(Boolean).map(line=>line.split('\t'));
  const total=rows.find(x=>x[0]==='total');
@@ -41,8 +53,9 @@ async function refreshTargets(){try{const raw=await cli('target list');state.tar
 async function loadApps(){try{const raw=await cli('apps');state.apps=raw.split(/\r?\n/).map(x=>x.trim()).filter(x=>x.startsWith('package:')).map(x=>x.replace(/^package:/,''));renderApps()}catch(e){$('appsList').innerHTML='<div class="notice">'+esc(e.message)+'</div>'}}
 function renderApps(){const q=$('appSearch').value.toLowerCase();const items=state.apps.filter(x=>x.toLowerCase().includes(q));$('appsList').innerHTML=items.length?items.map(pkg=>{const enabled=state.targets.includes(pkg);return'<div class="rowitem"><span class="pkg">'+esc(pkg)+'</span><span><span class="pill '+(enabled?'':'off')+'">'+(enabled?'Ativo':'Inativo')+'</span> <button class="ghost" data-pkg="'+esc(pkg)+'" data-action="'+(enabled?'remove':'add')+'">'+(enabled?'Desativar':'Ativar')+'</button></span></div>'}).join(''):'<div class="empty">Nenhum aplicativo encontrado.</div>'}
 async function mutate(pkg,action){try{await cli('target '+action+' '+pkg);await refreshTargets();renderApps()}catch(e){alert(e.message)}}
-document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));['dashboard','apps','logs'].forEach(id=>$(id).classList.toggle('hidden',id!==b.dataset.tab));if(b.dataset.tab==='logs')refreshLogs()}));
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('active',x===b));['dashboard','apps','logs','diagnosticsPage'].forEach(id=>$(id).classList.toggle('hidden',id!==b.dataset.tab));if(b.dataset.tab==='logs'){refreshLogs();refreshLogStats()}if(b.dataset.tab==='diagnosticsPage')runDiagnostics()}));
 $('refreshAll').onclick=async()=>{await refreshTargets();await refreshLogs();await refreshLogStats()};
+$('runDiagnostics').onclick=runDiagnostics;
 $('loadApps').onclick=loadApps;$('appSearch').oninput=renderApps;
 $('appsList').addEventListener('click',e=>{const b=e.target.closest('button[data-pkg]');if(b)mutate(b.dataset.pkg,b.dataset.action)});
 $('addPackage').onclick=async()=>{const pkg=$('newPackage').value.trim();if(!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(pkg)){alert('Package name inválido.');return}await mutate(pkg,'add');$('newPackage').value=''};

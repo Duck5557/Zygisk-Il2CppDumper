@@ -11,6 +11,7 @@ Il2CppDumper module CLI
  target list | add <package> | remove <package> | enable <package> | disable <package>
  apps [filter]
  status
+ diagnose
  logs [--level LEVEL] [--package PKG] [--pid PID] [--source SOURCE] [--search TEXT] [--period all|1d|7d|30d] [--limit N] [--offset N]
  logs clear | export <file> | stats
 EOF
@@ -35,6 +36,23 @@ status)
  echo "Módulo: $MODDIR"; echo "Alvos habilitados: $(grep -cEv '^[[:space:]]*(#|$)' "$TARGETS" 2>/dev/null)"
  echo "Log do módulo: $LOG_FILE"; [ -f "$LOG_FILE" ] && ls -l "$LOG_FILE" || echo "Ainda não há logs do módulo."
  echo "Eventos CLI: $EVENT_LOG"; [ -f "$EVENT_LOG" ] && ls -l "$EVENT_LOG" || echo "Ainda não há eventos CLI.";;
+diagnose)
+ printf 'check\tstatus\tdetail\n'
+ if command -v id >/dev/null 2>&1 && [ "$(id -u 2>/dev/null)" = 0 ]; then printf 'root\tOK\tUID 0\n'; else printf 'root\tFAIL\tCLI não está executando como root\n'; fi
+ if [ -d "$MODDIR" ]; then printf 'module_dir\tOK\t%s\n' "$MODDIR"; else printf 'module_dir\tFAIL\tDiretório do módulo ausente\n'; fi
+ if [ -x "$MODDIR/bin/il2cppdumper" ]; then printf 'cli\tOK\tExecutável\n'; else printf 'cli\tFAIL\tCLI ausente ou sem permissão de execução\n'; fi
+ if [ -r "$MODDIR/lib/log.sh" ]; then printf 'logger\tOK\tBiblioteca de logs legível\n'; else printf 'logger\tFAIL\tlib/log.sh ausente ou ilegível\n'; fi
+ if [ -r "$TARGETS" ] && [ -w "$TARGETS" ]; then printf 'targets\tOK\tArquivo de alvos legível e gravável\n'; elif [ -r "$TARGETS" ]; then printf 'targets\tWARN\tArquivo de alvos somente leitura\n'; else printf 'targets\tFAIL\ttargets.conf ausente ou ilegível\n'; fi
+ if mkdir "$DATA_DIR/.diagnose.$" 2>/dev/null; then rmdir "$DATA_DIR/.diagnose.$" 2>/dev/null; printf 'storage\tOK\tDiretório de dados gravável\n'; else printf 'storage\tFAIL\tNão foi possível gravar em %s\n' "$DATA_DIR"; fi
+ if command -v logcat >/dev/null 2>&1; then printf 'logcat_binary\tOK\tlogcat disponível\n'; else printf 'logcat_binary\tWARN\tlogcat não encontrado no PATH\n'; fi
+ if [ -f "$DATA_DIR/logcat.pid" ]; then
+  collector_pid=$(cat "$DATA_DIR/logcat.pid" 2>/dev/null)
+  case "$collector_pid" in ''|*[!0-9]*) printf 'logcat_collector\tWARN\tArquivo PID inválido\n';; *) if kill -0 "$collector_pid" 2>/dev/null; then printf 'logcat_collector\tOK\tProcesso %s ativo\n' "$collector_pid"; else printf 'logcat_collector\tWARN\tPID salvo, mas processo não está ativo\n'; fi;; esac
+ else printf 'logcat_collector\tWARN\tArquivo PID não encontrado\n'; fi
+ if [ -s "$LOG_FILE" ]; then printf 'module_logs\tOK\tArquivo de log contém dados\n'; elif [ -f "$LOG_FILE" ]; then printf 'module_logs\tWARN\tArquivo existe, mas está vazio\n'; else printf 'module_logs\tWARN\tAinda não há arquivo de log\n'; fi
+ if [ -s "$EVENT_LOG" ]; then printf 'event_logs\tOK\tArquivo de eventos contém dados\n'; elif [ -f "$EVENT_LOG" ]; then printf 'event_logs\tWARN\tArquivo existe, mas está vazio\n'; else printf 'event_logs\tWARN\tAinda não há eventos CLI\n'; fi
+ printf 'zygisk\tINFO\tEstado do Zygisk depende do gerenciador; verifique se está habilitado e reinicie após alterações\n'
+ ;;
 logs)
  if [ "$1" = clear ]; then : > "$EVENT_LOG"; : > "$LOG_FILE"; rm -f "$EVENT_LOG".[1-3]; echo "Histórico unificado limpo."; exit 0
  elif [ "$1" = export ]; then
