@@ -47,8 +47,21 @@ diagnose)
  if command -v logcat >/dev/null 2>&1; then printf 'logcat_binary\tOK\tlogcat disponível\n'; else printf 'logcat_binary\tWARN\tlogcat não encontrado no PATH\n'; fi
  if [ -f "$DATA_DIR/logcat.pid" ]; then
   collector_pid=$(cat "$DATA_DIR/logcat.pid" 2>/dev/null)
-  case "$collector_pid" in ''|*[!0-9]*) printf 'logcat_collector\tWARN\tArquivo PID inválido\n';; *) if kill -0 "$collector_pid" 2>/dev/null; then printf 'logcat_collector\tOK\tProcesso %s ativo\n' "$collector_pid"; else printf 'logcat_collector\tWARN\tPID salvo, mas processo não está ativo\n'; fi;; esac
+  case "$collector_pid" in
+   ''|*[!0-9]*) printf 'logcat_collector\tWARN\tArquivo PID inválido\n';;
+   *) if kill -0 "$collector_pid" 2>/dev/null; then
+       if [ -r "/proc/$collector_pid/cmdline" ] && grep -q 'logcat' "/proc/$collector_pid/cmdline" 2>/dev/null; then printf 'logcat_collector\tOK\tColetor logcat ativo (PID %s)\n' "$collector_pid";
+       else printf 'logcat_collector\tWARN\tPID %s existe, mas não foi possível confirmar logcat\n' "$collector_pid"; fi
+      else printf 'logcat_collector\tWARN\tPID salvo, mas processo não está ativo\n'; fi;;
+  esac
  else printf 'logcat_collector\tWARN\tArquivo PID não encontrado\n'; fi
+ if [ -f "$MODDIR/disable" ]; then printf 'module_state\tFAIL\tArquivo disable presente; módulo desativado\n'; else printf 'module_state\tOK\tMódulo não está marcado como desativado\n'; fi
+ if [ -f "$MODDIR/remove" ]; then printf 'module_remove\tWARN\tArquivo remove presente; remoção pendente\n'; else printf 'module_remove\tOK\tNenhuma remoção pendente\n'; fi
+ if [ -d /data/adb/modules ] && [ -d "$MODDIR" ]; then printf 'module_install\tOK\tDiretório instalado em modules\n'; else printf 'module_install\tWARN\tCaminho não parece uma instalação padrão de módulos\n'; fi
+ if [ -x /data/adb/magisk/magisk ] || command -v magisk >/dev/null 2>&1; then printf 'manager\tINFO\tMagisk detectado\n';
+ elif command -v ksud >/dev/null 2>&1; then printf 'manager\tINFO\tKernelSU detectado (ksud)\n';
+ elif command -v apd >/dev/null 2>&1; then printf 'manager\tINFO\tAPatch detectado (apd)\n';
+ else printf 'manager\tWARN\tGerenciador não identificado por executáveis conhecidos\n'; fi
  if [ -s "$LOG_FILE" ]; then printf 'module_logs\tOK\tArquivo de log contém dados\n'; elif [ -f "$LOG_FILE" ]; then printf 'module_logs\tWARN\tArquivo existe, mas está vazio\n'; else printf 'module_logs\tWARN\tAinda não há arquivo de log\n'; fi
  if [ -s "$EVENT_LOG" ]; then printf 'event_logs\tOK\tArquivo de eventos contém dados\n'; elif [ -f "$EVENT_LOG" ]; then printf 'event_logs\tWARN\tArquivo existe, mas está vazio\n'; else printf 'event_logs\tWARN\tAinda não há eventos CLI\n'; fi
  printf 'zygisk\tINFO\tEstado do Zygisk depende do gerenciador; verifique se está habilitado e reinicie após alterações\n'
