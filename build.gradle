@@ -9,13 +9,6 @@ idea.module {
     resourceDirs += file('scripts')
 }
 
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
-
 ext {
     minSdkVersion = 26
     targetSdkVersion = 35
