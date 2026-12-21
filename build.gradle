@@ -1,0 +1,22 @@
+plugins {
+    id 'com.android.library' version '8.6.1' apply false
+    id 'idea'
+}
+
+idea.module {
+    excludeDirs += file('out')
+    resourceDirs += file('template')
+    resourceDirs += file('scripts')
+}
+
+ext {
+    minSdkVersion = 26
+    targetSdkVersion = 35
+    compileSdkVersion = 35
+    outDir = file("$rootDir/out")
+}
+
+tasks.register('clean', Delete) {
+    delete rootProject.layout.buildDirectory
+    delete outDir
+}
