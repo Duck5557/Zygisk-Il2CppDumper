@@ -115,14 +115,27 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
     //TODO 等待houdini初始化
     sleep(5);
 
+    if (data == nullptr || length == 0) {
+        LOGE("Native bridge payload is empty");
+        return false;
+    }
+
     auto libart = dlopen("libart.so", RTLD_NOW);
-    auto JNI_GetCreatedJavaVMs = (jint (*)(JavaVM **, jsize, jsize *)) dlsym(libart,
-                                                                             "JNI_GetCreatedJavaVMs");
-    LOGI("JNI_GetCreatedJavaVMs %p", JNI_GetCreatedJavaVMs);
+    if (libart == nullptr) {
+        LOGE("Unable to open libart.so: %s", dlerror());
+        return false;
+    }
+    auto getCreatedJavaVMs = (jint (*)(JavaVM **, jsize, jsize *))
+            dlsym(libart, "JNI_GetCreatedJavaVMs");
+    if (getCreatedJavaVMs == nullptr) {
+        LOGE("JNI_GetCreatedJavaVMs not found");
+        return false;
+    }
+    LOGI("JNI_GetCreatedJavaVMs %p", getCreatedJavaVMs);
     JavaVM *vms_buf[1];
     JavaVM *vms;
     jsize num_vms;
-    jint status = JNI_GetCreatedJavaVMs(vms_buf, 1, &num_vms);
+    jint status = getCreatedJavaVMs(vms_buf, 1, &num_vms);
     if (status == JNI_OK && num_vms > 0) {
         vms = vms_buf[0];
     } else {
@@ -137,7 +150,6 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
     }
     if (lib_dir.find("/lib/x86") != std::string::npos) {
         LOGI("no need NativeBridge");
-        munmap(data, length);
         return false;
     }
 
@@ -155,32 +167,57 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
             LOGI("NativeBridgeLoadLibraryExt %p", callbacks->loadLibraryExt);
             LOGI("NativeBridgeGetTrampoline %p", callbacks->getTrampoline);
 
-            int fd = syscall(__NR_memfd_create, "anon", MFD_CLOEXEC);
-            ftruncate(fd, (off_t) length);
+            int fd = static_cast<int>(syscall(__NR_memfd_create, "anon", MFD_CLOEXEC));
+            if (fd < 0) {
+                LOGE("memfd_create failed");
+                return false;
+            }
+            if (ftruncate(fd, static_cast<off_t>(length)) != 0) {
+                LOGE("Unable to size native bridge payload");
+                close(fd);
+                return false;
+            }
+
             void *mem = mmap(nullptr, length, PROT_WRITE, MAP_SHARED, fd, 0);
+            if (mem == MAP_FAILED) {
+                LOGE("Unable to map native bridge payload");
+                close(fd);
+                return false;
+            }
             memcpy(mem, data, length);
             munmap(mem, length);
-            munmap(data, length);
+
             char path[PATH_MAX];
-            snprintf(path, PATH_MAX, "/proc/self/fd/%d", fd);
+            snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
             LOGI("arm path %s", path);
 
-            void *arm_handle;
-            if (api_level >= 26) {
+            void *arm_handle = nullptr;
+            if (api_level >= 26 && callbacks->loadLibraryExt != nullptr) {
                 arm_handle = callbacks->loadLibraryExt(path, RTLD_NOW, (void *) 3);
-            } else {
+            } else if (callbacks->loadLibrary != nullptr) {
                 arm_handle = callbacks->loadLibrary(path, RTLD_NOW);
             }
-            if (arm_handle) {
-                LOGI("arm handle %p", arm_handle);
-                auto init = (void (*)(JavaVM *, void *)) callbacks->getTrampoline(arm_handle,
-                                                                                  "JNI_OnLoad",
-                                                                                  nullptr, 0);
-                LOGI("JNI_OnLoad %p", init);
-                init(vms, (void *) game_data_dir);
-                return true;
-            }
             close(fd);
+
+            if (arm_handle == nullptr) {
+                LOGE("Native bridge failed to load the ARM library");
+                return false;
+            }
+
+            LOGI("arm handle %p", arm_handle);
+            if (callbacks->getTrampoline == nullptr) {
+                LOGE("Native bridge trampoline callback is unavailable");
+                return false;
+            }
+            auto init = (void (*)(JavaVM *, void *)) callbacks->getTrampoline(
+                    arm_handle, "JNI_OnLoad", nullptr, 0);
+            if (init == nullptr) {
+                LOGE("Native bridge JNI_OnLoad trampoline is unavailable");
+                return false;
+            }
+            LOGI("JNI_OnLoad %p", init);
+            init(vms, (void *) game_data_dir);
+            return true;
         }
     }
     return false;
@@ -192,11 +229,17 @@ void hack_prepare(const char *game_data_dir, void *data, size_t length) {
     LOGI("api level: %d", api_level);
 
 #if defined(__i386__) || defined(__x86_64__)
-    if (!NativeBridgeLoad(game_data_dir, api_level, data, length)) {
-#endif
-        hack_start(game_data_dir);
-#if defined(__i386__) || defined(__x86_64__)
+    const bool bridgeLoaded = NativeBridgeLoad(game_data_dir, api_level, data, length);
+    if (data != nullptr && length > 0) {
+        munmap(data, length);
     }
+    if (!bridgeLoaded) {
+        hack_start(game_data_dir);
+    }
+#else
+    (void) data;
+    (void) length;
+    hack_start(game_data_dir);
 #endif
 }
 
