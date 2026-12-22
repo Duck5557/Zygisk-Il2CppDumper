@@ -1,5 +1,5 @@
 #include <cstring>
-#include <thread>
+#include <pthread.h>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <new>
 #include <new>
 #include "hack.h"
 #include "zygisk.hpp"
@@ -59,6 +60,21 @@ static bool isConfiguredTarget(Api *api, const char *packageName) {
     return matched;
 }
 
+struct HackWorkerContext {
+    std::string path;
+    void *payload;
+    size_t payloadLength;
+};
+
+static void *runHackWorker(void *opaque) {
+    HackWorkerContext *context = static_cast<HackWorkerContext *>(opaque);
+    if (context != nullptr) {
+        hack_prepare(context->path.c_str(), context->payload, context->payloadLength);
+        delete context;
+    }
+    return nullptr;
+}
+
 class MyModule : public zygisk::ModuleBase {
 public:
     void onLoad(Api *moduleApi, JNIEnv *jniEnv) override {
@@ -100,9 +116,35 @@ public:
             const size_t payloadLength = length;
             data = nullptr;
             length = 0;
-            std::thread([path, payload, payloadLength]() {
-                hack_prepare(path.c_str(), payload, payloadLength);
-            }).detach();
+            HackWorkerContext *context = new (std::nothrow) HackWorkerContext{
+                    path, payload, payloadLength};
+            if (context == nullptr) {
+                LOGE("Unable to allocate hack worker context");
+#if defined(__i386__) || defined(__x86_64__)
+                if (payload != nullptr && payloadLength > 0) munmap(payload, payloadLength);
+#endif
+                return;
+            }
+
+            pthread_t worker;
+            const int createStatus = pthread_create(&worker, nullptr, runHackWorker, context);
+            if (createStatus != 0) {
+                LOGE("Unable to create hack worker thread: %d", createStatus);
+#if defined(__i386__) || defined(__x86_64__)
+                if (payload != nullptr && payloadLength > 0) munmap(payload, payloadLength);
+#endif
+                delete context;
+                return;
+            }
+
+            const int detachStatus = pthread_detach(worker);
+            if (detachStatus != 0) {
+                LOGE("Unable to detach hack worker thread: %d; joining it", detachStatus);
+                const int joinStatus = pthread_join(worker, nullptr);
+                if (joinStatus != 0) {
+                    LOGE("Unable to join hack worker thread: %d", joinStatus);
+                }
+            }
         }
     }
 

@@ -12,7 +12,9 @@
 #include <sys/system_properties.h>
 #include <dlfcn.h>
 #include <jni.h>
-#include <thread>
+#include <pthread.h>
+#include <new>
+#include <limits.h>
 #include <sys/mman.h>
 #include <linux/unistd.h>
 #include <array>
@@ -203,6 +205,19 @@ struct NativeBridgeCallbacks {
     void *(*loadLibraryExt)(const char *libpath, int flag, void *ns);
 };
 
+struct BridgeHackWorkerContext {
+    std::string gameDataDir;
+};
+
+static void *runBridgeHackWorker(void *opaque) {
+    BridgeHackWorkerContext *context = static_cast<BridgeHackWorkerContext *>(opaque);
+    if (context != nullptr) {
+        hack_start(context->gameDataDir.c_str());
+        delete context;
+    }
+    return nullptr;
+}
+
 bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size_t length) {
     //TODO 等待houdini初始化
     sleep(5);
@@ -220,20 +235,21 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
     auto getCreatedJavaVMs = (jint (*)(JavaVM **, jsize, jsize *))
             dlsym(libart, "JNI_GetCreatedJavaVMs");
     if (getCreatedJavaVMs == nullptr) {
-        LOGE("JNI_GetCreatedJavaVMs not found");
+        const char *error = dlerror();
+        LOGE("JNI_GetCreatedJavaVMs not found: %s", error != nullptr ? error : "unknown");
+        dlclose(libart);
         return false;
     }
     LOGI("JNI_GetCreatedJavaVMs %p", getCreatedJavaVMs);
-    JavaVM *vms_buf[1];
-    JavaVM *vms;
-    jsize num_vms;
-    jint status = getCreatedJavaVMs(vms_buf, 1, &num_vms);
-    if (status == JNI_OK && num_vms > 0) {
-        vms = vms_buf[0];
-    } else {
-        LOGE("GetCreatedJavaVMs error");
+    JavaVM *vms_buf[1] = {};
+    jsize num_vms = 0;
+    const jint status = getCreatedJavaVMs(vms_buf, 1, &num_vms);
+    dlclose(libart);
+    if (status != JNI_OK || num_vms <= 0 || vms_buf[0] == nullptr) {
+        LOGE("GetCreatedJavaVMs error (status %d, count %d)", status, num_vms);
         return false;
     }
+    JavaVM *vms = vms_buf[0];
 
     auto lib_dir = GetLibDir(vms);
     if (lib_dir.empty()) {
@@ -247,6 +263,8 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
 
     // Keep the Native Bridge handle resident. Its callbacks and ARM trampoline
     // remain part of the loaded ARM library's execution path after JNI_OnLoad.
+    // Keep the Native Bridge handle resident: callbacks and trampolines must
+    // remain valid while the ARM library and its asynchronous worker are active.
     auto nb = dlopen("libhoudini.so", RTLD_NOW);
     if (!nb) {
         auto native_bridge = GetNativeBridgeLibrary();
@@ -282,7 +300,12 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
             munmap(mem, length);
 
             char path[PATH_MAX];
-            snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+            const int pathLength = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+            if (pathLength < 0 || static_cast<size_t>(pathLength) >= sizeof(path)) {
+                LOGE("Native bridge payload path is too long");
+                close(fd);
+                return false;
+            }
             LOGI("arm path %s", path);
 
             void *arm_handle = nullptr;
@@ -349,10 +372,29 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
     // Native Bridge may invoke JNI_OnLoad from a temporary caller context.
     // Keep an owned copy alive until the detached dump worker completes.
     const std::string gameDataDir(static_cast<const char *>(reserved));
-    std::thread hack_thread([gameDataDir]() {
-        hack_start(gameDataDir.c_str());
-    });
-    hack_thread.detach();
+    BridgeHackWorkerContext *context =
+            new (std::nothrow) BridgeHackWorkerContext{gameDataDir};
+    if (context == nullptr) {
+        LOGE("Unable to allocate Native Bridge worker context");
+        return JNI_ERR;
+    }
+
+    pthread_t worker;
+    const int createStatus = pthread_create(&worker, nullptr, runBridgeHackWorker, context);
+    if (createStatus != 0) {
+        LOGE("Unable to create Native Bridge worker thread: %d", createStatus);
+        delete context;
+        return JNI_ERR;
+    }
+
+    const int detachStatus = pthread_detach(worker);
+    if (detachStatus != 0) {
+        LOGE("Unable to detach Native Bridge worker thread: %d; joining it", detachStatus);
+        const int joinStatus = pthread_join(worker, nullptr);
+        if (joinStatus != 0) {
+            LOGE("Unable to join Native Bridge worker thread: %d", joinStatus);
+        }
+    }
     return JNI_VERSION_1_6;
 }
 
