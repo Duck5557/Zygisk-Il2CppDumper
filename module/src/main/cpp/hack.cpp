@@ -36,51 +36,143 @@ void hack_start(const char *game_data_dir) {
 }
 
 std::string GetLibDir(JavaVM *vms) {
-    JNIEnv *env = nullptr;
-    vms->AttachCurrentThread(&env, nullptr);
-    jclass activity_thread_clz = env->FindClass("android/app/ActivityThread");
-    if (activity_thread_clz != nullptr) {
-        jmethodID currentApplicationId = env->GetStaticMethodID(activity_thread_clz,
-                                                                "currentApplication",
-                                                                "()Landroid/app/Application;");
-        if (currentApplicationId) {
-            jobject application = env->CallStaticObjectMethod(activity_thread_clz,
-                                                              currentApplicationId);
-            jclass application_clazz = env->GetObjectClass(application);
-            if (application_clazz) {
-                jmethodID get_application_info = env->GetMethodID(application_clazz,
-                                                                  "getApplicationInfo",
-                                                                  "()Landroid/content/pm/ApplicationInfo;");
-                if (get_application_info) {
-                    jobject application_info = env->CallObjectMethod(application,
-                                                                     get_application_info);
-                    jfieldID native_library_dir_id = env->GetFieldID(
-                            env->GetObjectClass(application_info), "nativeLibraryDir",
-                            "Ljava/lang/String;");
-                    if (native_library_dir_id) {
-                        auto native_library_dir_jstring = (jstring) env->GetObjectField(
-                                application_info, native_library_dir_id);
-                        auto path = env->GetStringUTFChars(native_library_dir_jstring, nullptr);
-                        LOGI("lib dir %s", path);
-                        std::string lib_dir(path);
-                        env->ReleaseStringUTFChars(native_library_dir_jstring, path);
-                        return lib_dir;
-                    } else {
-                        LOGE("nativeLibraryDir not found");
-                    }
-                } else {
-                    LOGE("getApplicationInfo not found");
-                }
-            } else {
-                LOGE("application class not found");
-            }
-        } else {
-            LOGE("currentApplication not found");
-        }
-    } else {
-        LOGE("ActivityThread not found");
+    if (vms == nullptr) {
+        LOGE("GetLibDir received a null JavaVM");
+        return {};
     }
-    return {};
+
+    JNIEnv *env = nullptr;
+    bool attachedHere = false;
+    jint status = vms->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
+    if (status == JNI_EDETACHED) {
+        status = vms->AttachCurrentThread(&env, nullptr);
+        if (status == JNI_OK) {
+            attachedHere = true;
+        }
+    }
+    if (status != JNI_OK || env == nullptr) {
+        LOGE("Unable to obtain JNIEnv (status %d)", status);
+        return {};
+    }
+
+    jclass activityThreadClass = nullptr;
+    jobject application = nullptr;
+    jclass applicationClass = nullptr;
+    jobject applicationInfo = nullptr;
+    jclass applicationInfoClass = nullptr;
+    jstring nativeLibraryDir = nullptr;
+    const char *nativeLibraryDirChars = nullptr;
+    std::string libDir;
+
+    // JNI calls can leave a pending exception even when they return a value.
+    // Clear it here so this native worker thread can safely continue.
+    auto clearException = [&env](const char *operation) -> bool {
+        if (!env->ExceptionCheck()) {
+            return false;
+        }
+        LOGE("JNI exception during %s", operation);
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        return true;
+    };
+
+    activityThreadClass = env->FindClass("android/app/ActivityThread");
+    if (activityThreadClass == nullptr || clearException("FindClass(ActivityThread)")) {
+        goto cleanup;
+    }
+
+    {
+        jmethodID currentApplication = env->GetStaticMethodID(
+                activityThreadClass, "currentApplication",
+                "()Landroid/app/Application;");
+        if (currentApplication == nullptr ||
+            clearException("GetStaticMethodID(currentApplication)")) {
+            goto cleanup;
+        }
+
+        application = env->CallStaticObjectMethod(activityThreadClass, currentApplication);
+        if (application == nullptr || clearException("CallStaticObjectMethod(currentApplication)")) {
+            goto cleanup;
+        }
+    }
+
+    applicationClass = env->GetObjectClass(application);
+    if (applicationClass == nullptr || clearException("GetObjectClass(Application)")) {
+        goto cleanup;
+    }
+
+    {
+        jmethodID getApplicationInfo = env->GetMethodID(
+                applicationClass, "getApplicationInfo",
+                "()Landroid/content/pm/ApplicationInfo;");
+        if (getApplicationInfo == nullptr ||
+            clearException("GetMethodID(getApplicationInfo)")) {
+            goto cleanup;
+        }
+
+        applicationInfo = env->CallObjectMethod(application, getApplicationInfo);
+        if (applicationInfo == nullptr ||
+            clearException("CallObjectMethod(getApplicationInfo)")) {
+            goto cleanup;
+        }
+    }
+
+    applicationInfoClass = env->GetObjectClass(applicationInfo);
+    if (applicationInfoClass == nullptr ||
+        clearException("GetObjectClass(ApplicationInfo)")) {
+        goto cleanup;
+    }
+
+    {
+        jfieldID nativeLibraryDirId = env->GetFieldID(
+                applicationInfoClass, "nativeLibraryDir", "Ljava/lang/String;");
+        if (nativeLibraryDirId == nullptr ||
+            clearException("GetFieldID(nativeLibraryDir)")) {
+            goto cleanup;
+        }
+
+        nativeLibraryDir = static_cast<jstring>(
+                env->GetObjectField(applicationInfo, nativeLibraryDirId));
+        if (nativeLibraryDir == nullptr ||
+            clearException("GetObjectField(nativeLibraryDir)")) {
+            goto cleanup;
+        }
+    }
+
+    nativeLibraryDirChars = env->GetStringUTFChars(nativeLibraryDir, nullptr);
+    if (nativeLibraryDirChars == nullptr ||
+        clearException("GetStringUTFChars(nativeLibraryDir)")) {
+        goto cleanup;
+    }
+
+    libDir.assign(nativeLibraryDirChars);
+    LOGI("lib dir %s", libDir.c_str());
+
+cleanup:
+    if (nativeLibraryDirChars != nullptr && nativeLibraryDir != nullptr) {
+        env->ReleaseStringUTFChars(nativeLibraryDir, nativeLibraryDirChars);
+    }
+    if (nativeLibraryDir != nullptr) env->DeleteLocalRef(nativeLibraryDir);
+    if (applicationInfoClass != nullptr) env->DeleteLocalRef(applicationInfoClass);
+    if (applicationInfo != nullptr) env->DeleteLocalRef(applicationInfo);
+    if (applicationClass != nullptr) env->DeleteLocalRef(applicationClass);
+    if (application != nullptr) env->DeleteLocalRef(application);
+    if (activityThreadClass != nullptr) env->DeleteLocalRef(activityThreadClass);
+
+    if (env->ExceptionCheck()) {
+        LOGE("Clearing pending JNI exception before returning from GetLibDir");
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+        libDir.clear();
+    }
+
+    if (attachedHere) {
+        const jint detachStatus = vms->DetachCurrentThread();
+        if (detachStatus != JNI_OK) {
+            LOGE("DetachCurrentThread failed (status %d)", detachStatus);
+        }
+    }
+    return libDir;
 }
 
 static std::string GetNativeBridgeLibrary() {
