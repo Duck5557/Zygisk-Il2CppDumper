@@ -338,8 +338,18 @@ void hack_prepare(const char *game_data_dir, void *data, size_t length) {
 #if defined(__arm__) || defined(__aarch64__)
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
-    auto game_data_dir = (const char *) reserved;
-    std::thread hack_thread(hack_start, game_data_dir);
+    (void) vm;
+    if (reserved == nullptr) {
+        LOGE("JNI_OnLoad received a null game data directory");
+        return JNI_ERR;
+    }
+
+    // Native Bridge may invoke JNI_OnLoad from a temporary caller context.
+    // Keep an owned copy alive until the detached dump worker completes.
+    const std::string gameDataDir(static_cast<const char *>(reserved));
+    std::thread hack_thread([gameDataDir]() {
+        hack_start(gameDataDir.c_str());
+    });
     hack_thread.detach();
     return JNI_VERSION_1_6;
 }

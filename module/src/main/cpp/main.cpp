@@ -8,6 +8,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include "hack.h"
 #include "zygisk.hpp"
 #include "log.h"
@@ -91,8 +92,16 @@ public:
     }
 
     void postAppSpecialize(const AppSpecializeArgs *) override {
-        if (enable_hack && game_data_dir != nullptr) {
-            std::thread(hack_prepare, game_data_dir, data, length).detach();
+        if (enable_hack && !game_data_dir.empty()) {
+            // Transfer an independent path copy and the mmap ownership to the worker.
+            const std::string path = game_data_dir;
+            void *payload = data;
+            const size_t payloadLength = length;
+            data = nullptr;
+            length = 0;
+            std::thread([path, payload, payloadLength]() {
+                hack_prepare(path.c_str(), payload, payloadLength);
+            }).detach();
         }
     }
 
@@ -100,7 +109,7 @@ private:
     Api *api = nullptr;
     JNIEnv *env = nullptr;
     bool enable_hack = false;
-    char *game_data_dir = nullptr;
+    std::string game_data_dir;
     void *data = nullptr;
     size_t length = 0;
 
@@ -115,9 +124,7 @@ private:
         LOGI("Configured target selected: %s", packageName);
         enable_hack = true;
 
-        const size_t dirLength = strlen(appDataDir);
-        game_data_dir = new char[dirLength + 1];
-        memcpy(game_data_dir, appDataDir, dirLength + 1);
+        game_data_dir.assign(appDataDir);
 
 #if defined(__i386__) || defined(__x86_64__)
 #if defined(__i386__)
