@@ -245,6 +245,8 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
         return false;
     }
 
+    // Keep the Native Bridge handle resident. Its callbacks and ARM trampoline
+    // remain part of the loaded ARM library's execution path after JNI_OnLoad.
     auto nb = dlopen("libhoudini.so", RTLD_NOW);
     if (!nb) {
         auto native_bridge = GetNativeBridgeLibrary();
