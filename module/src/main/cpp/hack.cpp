@@ -18,6 +18,9 @@
 #include <sys/mman.h>
 #include <linux/unistd.h>
 #include <array>
+#include <string>
+#include <limits>
+#include <cerrno>
 
 void hack_start(const char *game_data_dir) {
     bool load = false;
@@ -271,15 +274,36 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
     }
     if (nb) {
         LOGI("nb %p", nb);
-        auto callbacks = (NativeBridgeCallbacks *) dlsym(nb, "NativeBridgeItf");
-        if (callbacks) {
-            LOGI("NativeBridgeLoadLibrary %p", callbacks->loadLibrary);
-            LOGI("NativeBridgeLoadLibraryExt %p", callbacks->loadLibraryExt);
-            LOGI("NativeBridgeGetTrampoline %p", callbacks->getTrampoline);
+        dlerror();
+        auto callbacks = static_cast<NativeBridgeCallbacks *>(dlsym(nb, "NativeBridgeItf"));
+        const char *callbacksError = dlerror();
+        if (callbacks == nullptr || callbacksError != nullptr) {
+            LOGE("NativeBridgeItf unavailable: %s",
+                 callbacksError != nullptr ? callbacksError : "null interface");
+            return false;
+        }
 
-            int fd = static_cast<int>(syscall(__NR_memfd_create, "anon", MFD_CLOEXEC));
+        LOGI("NativeBridgeLoadLibrary %p", callbacks->loadLibrary);
+        LOGI("NativeBridgeLoadLibraryExt %p", callbacks->loadLibraryExt);
+        LOGI("NativeBridgeGetTrampoline %p", callbacks->getTrampoline);
+
+        const bool canLoadWithExt = api_level >= 26 && callbacks->loadLibraryExt != nullptr;
+        if (!canLoadWithExt && callbacks->loadLibrary == nullptr) {
+            LOGE("Native Bridge has no compatible loadLibrary callback");
+            return false;
+        }
+        if (callbacks->getTrampoline == nullptr) {
+            LOGE("Native Bridge trampoline callback is unavailable");
+            return false;
+        }
+        if (length > static_cast<size_t>(std::numeric_limits<off_t>::max())) {
+            LOGE("Native Bridge payload exceeds the maximum file size");
+            return false;
+        }
+
+        int fd = static_cast<int>(syscall(__NR_memfd_create, "anon", MFD_CLOEXEC));
             if (fd < 0) {
-                LOGE("memfd_create failed");
+                LOGE("memfd_create failed: errno=%d", errno);
                 return false;
             }
             if (ftruncate(fd, static_cast<off_t>(length)) != 0) {
@@ -320,10 +344,6 @@ bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size
             }
 
             LOGI("arm handle %p", arm_handle);
-            if (callbacks->getTrampoline == nullptr) {
-                LOGE("Native bridge trampoline callback is unavailable");
-                return false;
-            }
             auto init = (void (*)(JavaVM *, void *)) callbacks->getTrampoline(
                     arm_handle, "JNI_OnLoad", nullptr, 0);
             if (init == nullptr) {
