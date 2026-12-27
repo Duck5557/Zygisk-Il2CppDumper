@@ -331,8 +331,22 @@ bool il2cpp_api_init(void *handle) {
     init_il2cpp_api(handle);
 
     if (il2cpp_domain_get == nullptr || il2cpp_domain_get_assemblies == nullptr ||
-        il2cpp_is_vm_thread == nullptr || il2cpp_thread_attach == nullptr) {
-        LOGE("[stage=api] required domain/thread exports are missing");
+        il2cpp_is_vm_thread == nullptr || il2cpp_thread_attach == nullptr ||
+        il2cpp_assembly_get_image == nullptr || il2cpp_image_get_name == nullptr ||
+        il2cpp_class_get_type == nullptr || il2cpp_class_get_name == nullptr ||
+        il2cpp_class_get_namespace == nullptr || il2cpp_class_get_flags == nullptr ||
+        il2cpp_class_is_valuetype == nullptr || il2cpp_class_is_enum == nullptr ||
+        il2cpp_class_get_parent == nullptr || il2cpp_class_get_interfaces == nullptr ||
+        il2cpp_class_get_fields == nullptr || il2cpp_class_get_properties == nullptr ||
+        il2cpp_class_get_methods == nullptr || il2cpp_field_get_flags == nullptr ||
+        il2cpp_field_get_type == nullptr || il2cpp_field_get_name == nullptr ||
+        il2cpp_field_get_offset == nullptr || il2cpp_property_get_name == nullptr ||
+        il2cpp_method_get_flags == nullptr || il2cpp_method_get_return_type == nullptr ||
+        il2cpp_method_get_name == nullptr || il2cpp_method_get_param_count == nullptr ||
+        il2cpp_method_get_param == nullptr || il2cpp_method_get_param_name == nullptr ||
+        il2cpp_class_from_type == nullptr || il2cpp_class_get_type == nullptr ||
+        il2cpp_class_get_name == nullptr) {
+        LOGE("[stage=api] one or more required dump exports are missing");
         return false;
     }
 
@@ -402,21 +416,43 @@ bool il2cpp_dump(const char *outDir) {
     LOGI("[stage=dump] found %zu assemblies", size);
     std::stringstream imageOutput;
     for (int i = 0; i < size; ++i) {
+        if (assemblies[i] == nullptr) {
+            LOGW("[stage=dump] assembly %zu is null; skipping", i);
+            continue;
+        }
         auto image = il2cpp_assembly_get_image(assemblies[i]);
-        imageOutput << "// Image " << i << ": " << il2cpp_image_get_name(image) << "\n";
+        if (image == nullptr) {
+            LOGW("[stage=dump] assembly image %zu is null; skipping", i);
+            continue;
+        }
+        const char *imageName = il2cpp_image_get_name(image);
+        imageOutput << "// Image " << i << ": "
+                    << (imageName != nullptr ? imageName : "<unnamed>") << "\n";
     }
     std::vector<std::string> outPuts;
     if (il2cpp_image_get_class) {
         LOGI("Version greater than 2018.3");
         //使用il2cpp_image_get_class
         for (int i = 0; i < size; ++i) {
+            if (assemblies[i] == nullptr) continue;
             auto image = il2cpp_assembly_get_image(assemblies[i]);
+            if (image == nullptr) continue;
+            const char *imageName = il2cpp_image_get_name(image);
+            if (imageName == nullptr) imageName = "<unnamed>";
             std::stringstream imageStr;
-            imageStr << "\n// Dll : " << il2cpp_image_get_name(image);
+            imageStr << "\n// Dll : " << imageName;
             auto classCount = il2cpp_image_get_class_count(image);
             for (int j = 0; j < classCount; ++j) {
                 auto klass = il2cpp_image_get_class(image, j);
+                if (klass == nullptr) {
+                    LOGW("[stage=dump] null class at image %s index %zu", imageName, j);
+                    continue;
+                }
                 auto type = il2cpp_class_get_type(const_cast<Il2CppClass *>(klass));
+                if (type == nullptr) {
+                    LOGW("[stage=dump] null type at image %s index %zu", imageName, j);
+                    continue;
+                }
                 //LOGD("type name : %s", il2cpp_type_get_name(type));
                 auto outPut = imageStr.str() + dump_type(type);
                 outPuts.push_back(outPut);
@@ -457,24 +493,42 @@ bool il2cpp_dump(const char *outDir) {
         typedef void *(*Assembly_Load_ftn)(void *, Il2CppString *, void *);
         typedef Il2CppArray *(*Assembly_GetTypes_ftn)(void *, void *);
         for (int i = 0; i < size; ++i) {
+            if (assemblies[i] == nullptr) continue;
             auto image = il2cpp_assembly_get_image(assemblies[i]);
+            if (image == nullptr) continue;
             std::stringstream imageStr;
             auto image_name = il2cpp_image_get_name(image);
+            if (image_name == nullptr) continue;
             imageStr << "\n// Dll : " << image_name;
             //LOGD("image name : %s", image->name);
             auto imageName = std::string(image_name);
             auto pos = imageName.rfind('.');
             auto imageNameNoExt = imageName.substr(0, pos);
             auto assemblyFileName = il2cpp_string_new(imageNameNoExt.data());
+            if (assemblyFileName == nullptr) {
+                LOGW("[stage=reflection] failed to allocate assembly name for %s", image_name);
+                continue;
+            }
             auto reflectionAssembly = ((Assembly_Load_ftn) assemblyLoad->methodPointer)(nullptr,
                                                                                         assemblyFileName,
                                                                                         nullptr);
+            if (reflectionAssembly == nullptr) {
+                LOGW("[stage=reflection] Assembly::Load failed for %s", image_name);
+                continue;
+            }
             auto reflectionTypes = ((Assembly_GetTypes_ftn) assemblyGetTypes->methodPointer)(
                     reflectionAssembly, nullptr);
+            if (reflectionTypes == nullptr) {
+                LOGW("[stage=reflection] Assembly::GetTypes returned null for %s", image_name);
+                continue;
+            }
             auto items = reflectionTypes->vector;
             for (int j = 0; j < reflectionTypes->max_length; ++j) {
+                if (items[j] == nullptr) continue;
                 auto klass = il2cpp_class_from_system_type((Il2CppReflectionType *) items[j]);
+                if (klass == nullptr) continue;
                 auto type = il2cpp_class_get_type(klass);
+                if (type == nullptr) continue;
                 //LOGD("type name : %s", il2cpp_type_get_name(type));
                 auto outPut = imageStr.str() + dump_type(type);
                 outPuts.push_back(outPut);
