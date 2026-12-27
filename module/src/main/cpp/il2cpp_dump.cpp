@@ -322,32 +322,84 @@ std::string dump_type(const Il2CppType *type) {
     return outPut.str();
 }
 
-void il2cpp_api_init(void *handle) {
-    LOGI("il2cpp_handle: %p", handle);
-    init_il2cpp_api(handle);
-    if (il2cpp_domain_get_assemblies) {
-        Dl_info dlInfo;
-        if (dladdr((void *) il2cpp_domain_get_assemblies, &dlInfo)) {
-            il2cpp_base = reinterpret_cast<uint64_t>(dlInfo.dli_fbase);
-        }
-        LOGI("il2cpp_base: %" PRIx64"", il2cpp_base);
-    } else {
-        LOGE("Failed to initialize il2cpp api.");
-        return;
+bool il2cpp_api_init(void *handle) {
+    if (handle == nullptr) {
+        LOGE("[stage=api] null libil2cpp handle");
+        return false;
     }
-    while (!il2cpp_is_vm_thread(nullptr)) {
-        LOGI("Waiting for il2cpp_init...");
+    LOGI("[stage=api] resolving exported IL2CPP functions (handle=%p)", handle);
+    init_il2cpp_api(handle);
+
+    if (il2cpp_domain_get == nullptr || il2cpp_domain_get_assemblies == nullptr ||
+        il2cpp_is_vm_thread == nullptr || il2cpp_thread_attach == nullptr) {
+        LOGE("[stage=api] required domain/thread exports are missing");
+        return false;
+    }
+
+    Dl_info dlInfo {};
+    if (dladdr(reinterpret_cast<void *>(il2cpp_domain_get_assemblies), &dlInfo) != 0 &&
+        dlInfo.dli_fbase != nullptr) {
+        il2cpp_base = reinterpret_cast<uint64_t>(dlInfo.dli_fbase);
+    }
+    if (il2cpp_base == 0) {
+        LOGE("[stage=api] unable to determine libil2cpp base address");
+        return false;
+    }
+    LOGI("[stage=api] libil2cpp base=0x%" PRIx64, il2cpp_base);
+
+    bool vmReady = false;
+    for (int attempt = 1; attempt <= 60; ++attempt) {
+        if (il2cpp_is_vm_thread(nullptr)) {
+            vmReady = true;
+            break;
+        }
+        if (attempt == 1 || attempt % 10 == 0) {
+            LOGI("[stage=runtime] waiting for IL2CPP initialization (%d/60)", attempt);
+        }
         sleep(1);
     }
+    if (!vmReady) {
+        LOGE("[stage=runtime] IL2CPP did not become ready within 60 seconds");
+        return false;
+    }
+
     auto domain = il2cpp_domain_get();
-    il2cpp_thread_attach(domain);
+    if (domain == nullptr) {
+        LOGE("[stage=runtime] il2cpp_domain_get returned null");
+        return false;
+    }
+    if (il2cpp_thread_attach(domain) == nullptr) {
+        LOGE("[stage=runtime] failed to attach dump thread to IL2CPP domain");
+        return false;
+    }
+    LOGI("[stage=runtime] IL2CPP domain ready and dump thread attached");
+    return true;
 }
 
-void il2cpp_dump(const char *outDir) {
-    LOGI("dumping...");
-    size_t size;
+bool il2cpp_dump(const char *outDir) {
+    if (outDir == nullptr || outDir[0] == '\\0') {
+        LOGE("[stage=dump] output directory is empty");
+        return false;
+    }
+    if (il2cpp_domain_get == nullptr || il2cpp_domain_get_assemblies == nullptr ||
+        il2cpp_assembly_get_image == nullptr || il2cpp_image_get_name == nullptr) {
+        LOGE("[stage=dump] required assembly exports are unavailable");
+        return false;
+    }
+
+    LOGI("[stage=dump] collecting assemblies");
+    size_t size = 0;
     auto domain = il2cpp_domain_get();
+    if (domain == nullptr) {
+        LOGE("[stage=dump] IL2CPP domain is null");
+        return false;
+    }
     auto assemblies = il2cpp_domain_get_assemblies(domain, &size);
+    if (assemblies == nullptr || size == 0) {
+        LOGE("[stage=dump] no assemblies returned (count=%zu)", size);
+        return false;
+    }
+    LOGI("[stage=dump] found %zu assemblies", size);
     std::stringstream imageOutput;
     for (int i = 0; i < size; ++i) {
         auto image = il2cpp_assembly_get_image(assemblies[i]);
@@ -416,14 +468,41 @@ void il2cpp_dump(const char *outDir) {
             }
         }
     }
-    LOGI("write dump file");
-    auto outPath = std::string(outDir).append("/files/dump.cs");
-    std::ofstream outStream(outPath);
+    LOGI("[stage=output] preparing dump output");
+    const std::string outPath = std::string(outDir).append("/files/dump.cs");
+    std::ofstream outStream(outPath, std::ios::out | std::ios::trunc);
+    if (!outStream.is_open()) {
+        LOGE("[stage=output] unable to open output file: %s", outPath.c_str());
+        return false;
+    }
     outStream << imageOutput.str();
-    auto count = outPuts.size();
-    for (int i = 0; i < count; ++i) {
-        outStream << outPuts[i];
+    for (const auto &entry : outPuts) {
+        outStream << entry;
+    }
+    outStream.flush();
+    if (!outStream.good()) {
+        LOGE("[stage=output] write failed for %s", outPath.c_str());
+        outStream.close();
+        return false;
     }
     outStream.close();
-    LOGI("dump done!");
+    if (outStream.fail()) {
+        LOGE("[stage=output] close/flush failed for %s", outPath.c_str());
+        return false;
+    }
+
+    std::ifstream verify(outPath, std::ios::binary | std::ios::ate);
+    if (!verify.is_open()) {
+        LOGE("[stage=output] unable to verify output file: %s", outPath.c_str());
+        return false;
+    }
+    const std::streamoff outputSize = verify.tellg();
+    verify.close();
+    if (outputSize <= 0) {
+        LOGE("[stage=output] dump file is empty: %s", outPath.c_str());
+        return false;
+    }
+    LOGI("[stage=output] dump saved: %s (%lld bytes, %zu types, %zu assemblies)",
+         outPath.c_str(), static_cast<long long>(outputSize), outPuts.size(), size);
+    return true;
 }

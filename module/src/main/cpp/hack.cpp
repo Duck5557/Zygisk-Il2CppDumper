@@ -23,21 +23,42 @@
 #include <cerrno>
 
 void hack_start(const char *game_data_dir) {
-    bool load = false;
-    for (int i = 0; i < 10; i++) {
-        void *handle = xdl_open("libil2cpp.so", 0);
-        if (handle) {
-            load = true;
-            il2cpp_api_init(handle);
-            il2cpp_dump(game_data_dir);
+    if (game_data_dir == nullptr || game_data_dir[0] == '\\0') {
+        LOGE("[stage=process] invalid application data directory");
+        return;
+    }
+
+    LOGI("[stage=process] starting IL2CPP discovery for data directory: %s", game_data_dir);
+    void *handle = nullptr;
+    for (int attempt = 1; attempt <= 30; ++attempt) {
+        handle = xdl_open("libil2cpp.so", 0);
+        if (handle != nullptr) {
+            LOGI("[stage=library] libil2cpp.so found on attempt %d (handle=%p)", attempt, handle);
             break;
-        } else {
-            sleep(1);
         }
+        if (attempt == 1 || attempt % 5 == 0) {
+            LOGW("[stage=library] libil2cpp.so not available yet (attempt %d/30)", attempt);
+        }
+        sleep(1);
     }
-    if (!load) {
-        LOGI("libil2cpp.so not found in thread %d", gettid());
+
+    if (handle == nullptr) {
+        LOGE("[stage=library] libil2cpp.so was not found after 30 seconds");
+        return;
     }
+
+    LOGI("[stage=api] resolving IL2CPP exports");
+    if (!il2cpp_api_init(handle)) {
+        LOGE("[stage=api] IL2CPP initialization failed; dump skipped");
+        return;
+    }
+
+    LOGI("[stage=dump] beginning dump");
+    if (!il2cpp_dump(game_data_dir)) {
+        LOGE("[stage=dump] dump failed; inspect the preceding phase logs");
+        return;
+    }
+    LOGI("[stage=dump] dump completed successfully");
 }
 
 std::string GetLibDir(JavaVM *vms) {
