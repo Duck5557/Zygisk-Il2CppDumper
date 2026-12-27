@@ -222,140 +222,163 @@ static void *runBridgeHackWorker(void *opaque) {
 }
 
 bool NativeBridgeLoad(const char *game_data_dir, int api_level, void *data, size_t length) {
-    //TODO 等待houdini初始化
     sleep(5);
 
-    if (data == nullptr || length == 0) {
-        LOGE("Native bridge payload is empty");
+    if (game_data_dir == nullptr || data == nullptr || length == 0) {
+        LOGE("Native bridge received an invalid payload or data directory");
         return false;
     }
 
-    auto libart = dlopen("libart.so", RTLD_NOW);
+    void *libart = dlopen("libart.so", RTLD_NOW);
     if (libart == nullptr) {
-        LOGE("Unable to open libart.so: %s", dlerror());
+        const char *error = dlerror();
+        LOGE("Unable to open libart.so: %s", error != nullptr ? error : "unknown error");
         return false;
     }
-    auto getCreatedJavaVMs = (jint (*)(JavaVM **, jsize, jsize *))
-            dlsym(libart, "JNI_GetCreatedJavaVMs");
-    if (getCreatedJavaVMs == nullptr) {
-        const char *error = dlerror();
-        LOGE("JNI_GetCreatedJavaVMs not found: %s", error != nullptr ? error : "unknown");
+
+    dlerror();
+    auto getCreatedJavaVMs = reinterpret_cast<jint (*)(JavaVM **, jsize, jsize *)>(
+            dlsym(libart, "JNI_GetCreatedJavaVMs"));
+    const char *symbolError = dlerror();
+    if (getCreatedJavaVMs == nullptr || symbolError != nullptr) {
+        LOGE("JNI_GetCreatedJavaVMs unavailable: %s",
+             symbolError != nullptr ? symbolError : "null symbol");
         dlclose(libart);
         return false;
     }
-    LOGI("JNI_GetCreatedJavaVMs %p", getCreatedJavaVMs);
-    JavaVM *vms_buf[1] = {};
-    jsize num_vms = 0;
-    const jint status = getCreatedJavaVMs(vms_buf, 1, &num_vms);
+
+    JavaVM *vmsBuffer[1] = {};
+    jsize vmCount = 0;
+    const jint vmStatus = getCreatedJavaVMs(vmsBuffer, 1, &vmCount);
     dlclose(libart);
-    if (status != JNI_OK || num_vms <= 0 || vms_buf[0] == nullptr) {
-        LOGE("GetCreatedJavaVMs error (status %d, count %d)", status, num_vms);
-        return false;
-    }
-    JavaVM *vms = vms_buf[0];
-
-    auto lib_dir = GetLibDir(vms);
-    if (lib_dir.empty()) {
-        LOGE("GetLibDir error");
-        return false;
-    }
-    if (lib_dir.find("/lib/x86") != std::string::npos) {
-        LOGI("no need NativeBridge");
+    if (vmStatus != JNI_OK || vmCount <= 0 || vmsBuffer[0] == nullptr) {
+        LOGE("JNI_GetCreatedJavaVMs failed (status=%d, count=%d)", vmStatus, vmCount);
         return false;
     }
 
-    // Keep the Native Bridge handle resident while callbacks, trampolines,
-    // and the asynchronous ARM worker may still be using it.
-    auto nb = dlopen("libhoudini.so", RTLD_NOW);
-    if (!nb) {
-        auto native_bridge = GetNativeBridgeLibrary();
-        LOGI("native bridge: %s", native_bridge.data());
-        nb = dlopen(native_bridge.data(), RTLD_NOW);
+    const std::string libDir = GetLibDir(vmsBuffer[0]);
+    if (libDir.empty()) {
+        LOGE("Unable to determine application native library directory");
+        return false;
     }
-    if (nb) {
-        LOGI("nb %p", nb);
-        dlerror();
-        auto callbacks = static_cast<NativeBridgeCallbacks *>(dlsym(nb, "NativeBridgeItf"));
-        const char *callbacksError = dlerror();
-        if (callbacks == nullptr || callbacksError != nullptr) {
-            LOGE("NativeBridgeItf unavailable: %s",
-                 callbacksError != nullptr ? callbacksError : "null interface");
-            return false;
-        }
+    if (libDir.find("/lib/x86") != std::string::npos) {
+        LOGI("Native Bridge is unnecessary for this process");
+        return false;
+    }
 
-        LOGI("NativeBridgeLoadLibrary %p", callbacks->loadLibrary);
-        LOGI("NativeBridgeLoadLibraryExt %p", callbacks->loadLibraryExt);
-        LOGI("NativeBridgeGetTrampoline %p", callbacks->getTrampoline);
-
-        const bool canLoadWithExt = api_level >= 26 && callbacks->loadLibraryExt != nullptr;
-        if (!canLoadWithExt && callbacks->loadLibrary == nullptr) {
-            LOGE("Native Bridge has no compatible loadLibrary callback");
-            return false;
-        }
-        if (callbacks->getTrampoline == nullptr) {
-            LOGE("Native Bridge trampoline callback is unavailable");
-            return false;
-        }
-        if (length > static_cast<size_t>(std::numeric_limits<off_t>::max())) {
-            LOGE("Native Bridge payload exceeds the maximum file size");
-            return false;
-        }
-
-        int fd = static_cast<int>(syscall(__NR_memfd_create, "anon", MFD_CLOEXEC));
-            if (fd < 0) {
-                LOGE("memfd_create failed: errno=%d", errno);
-                return false;
-            }
-            if (ftruncate(fd, static_cast<off_t>(length)) != 0) {
-                LOGE("Unable to size native bridge payload");
-                close(fd);
-                return false;
-            }
-
-            void *mem = mmap(nullptr, length, PROT_WRITE, MAP_SHARED, fd, 0);
-            if (mem == MAP_FAILED) {
-                LOGE("Unable to map native bridge payload");
-                close(fd);
-                return false;
-            }
-            memcpy(mem, data, length);
-            munmap(mem, length);
-
-            char path[PATH_MAX];
-            const int pathLength = snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
-            if (pathLength < 0 || static_cast<size_t>(pathLength) >= sizeof(path)) {
-                LOGE("Native bridge payload path is too long");
-                close(fd);
-                return false;
-            }
-            LOGI("arm path %s", path);
-
-            void *arm_handle = nullptr;
-            if (api_level >= 26 && callbacks->loadLibraryExt != nullptr) {
-                arm_handle = callbacks->loadLibraryExt(path, RTLD_NOW, (void *) 3);
-            } else if (callbacks->loadLibrary != nullptr) {
-                arm_handle = callbacks->loadLibrary(path, RTLD_NOW);
-            }
-            close(fd);
-
-            if (arm_handle == nullptr) {
-                LOGE("Native bridge failed to load the ARM library");
-                return false;
-            }
-
-            LOGI("arm handle %p", arm_handle);
-            auto init = (void (*)(JavaVM *, void *)) callbacks->getTrampoline(
-                    arm_handle, "JNI_OnLoad", nullptr, 0);
-            if (init == nullptr) {
-                LOGE("Native bridge JNI_OnLoad trampoline is unavailable");
-                return false;
-            }
-            LOGI("JNI_OnLoad %p", init);
-            init(vms, (void *) game_data_dir);
-            return true;
+    void *bridgeHandle = dlopen("libhoudini.so", RTLD_NOW);
+    if (bridgeHandle == nullptr) {
+        const std::string bridgeName = GetNativeBridgeLibrary();
+        if (!bridgeName.empty()) {
+            bridgeHandle = dlopen(bridgeName.c_str(), RTLD_NOW);
         }
     }
-    return false;
+    if (bridgeHandle == nullptr) {
+        const char *error = dlerror();
+        LOGE("Unable to load Native Bridge: %s", error != nullptr ? error : "not configured");
+        return false;
+    }
+
+    dlerror();
+    auto callbacks = static_cast<NativeBridgeCallbacks *>(dlsym(bridgeHandle, "NativeBridgeItf"));
+    const char *callbacksError = dlerror();
+    if (callbacks == nullptr || callbacksError != nullptr) {
+        LOGE("NativeBridgeItf unavailable: %s",
+             callbacksError != nullptr ? callbacksError : "null interface");
+        dlclose(bridgeHandle);
+        return false;
+    }
+
+    const bool useExtendedLoader = api_level >= 26 && callbacks->loadLibraryExt != nullptr;
+    if ((!useExtendedLoader && callbacks->loadLibrary == nullptr) ||
+        callbacks->getTrampoline == nullptr) {
+        LOGE("Native Bridge is missing required loading/trampoline callbacks");
+        dlclose(bridgeHandle);
+        return false;
+    }
+    if (length > static_cast<size_t>(std::numeric_limits<off_t>::max())) {
+        LOGE("Native Bridge payload exceeds the maximum supported file size");
+        dlclose(bridgeHandle);
+        return false;
+    }
+
+    const int fd = static_cast<int>(syscall(__NR_memfd_create, "il2cppdumper", MFD_CLOEXEC));
+    if (fd < 0) {
+        LOGE("memfd_create failed: errno=%d", errno);
+        dlclose(bridgeHandle);
+        return false;
+    }
+
+    if (ftruncate(fd, static_cast<off_t>(length)) != 0) {
+        LOGE("Unable to size Native Bridge payload: errno=%d", errno);
+        close(fd);
+        dlclose(bridgeHandle);
+        return false;
+    }
+
+    void *mapped = mmap(nullptr, length, PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mapped == MAP_FAILED) {
+        LOGE("Unable to map Native Bridge payload: errno=%d", errno);
+        close(fd);
+        dlclose(bridgeHandle);
+        return false;
+    }
+    memcpy(mapped, data, length);
+    if (munmap(mapped, length) != 0) {
+        LOGE("Unable to unmap temporary Native Bridge payload: errno=%d", errno);
+        close(fd);
+        dlclose(bridgeHandle);
+        return false;
+    }
+
+    char libraryPath[PATH_MAX];
+    const int pathLength = snprintf(libraryPath, sizeof(libraryPath), "/proc/self/fd/%d", fd);
+    if (pathLength < 0 || static_cast<size_t>(pathLength) >= sizeof(libraryPath)) {
+        LOGE("Native Bridge payload path was truncated");
+        close(fd);
+        dlclose(bridgeHandle);
+        return false;
+    }
+
+    void *armHandle = nullptr;
+    if (useExtendedLoader) {
+        armHandle = callbacks->loadLibraryExt(libraryPath, RTLD_NOW, reinterpret_cast<void *>(3));
+    } else {
+        armHandle = callbacks->loadLibrary(libraryPath, RTLD_NOW);
+    }
+    const int closeStatus = close(fd);
+    if (closeStatus != 0) {
+        LOGW("Unable to close temporary payload fd: errno=%d", errno);
+    }
+
+    if (armHandle == nullptr) {
+        LOGE("Native Bridge failed to load the ARM library");
+        dlclose(bridgeHandle);
+        return false;
+    }
+
+    auto unloadArmLibrary = [callbacks, armHandle]() {
+        if (callbacks->unloadLibrary != nullptr) {
+            auto unload = reinterpret_cast<void (*)(void *)>(callbacks->unloadLibrary);
+            unload(armHandle);
+        }
+    };
+
+    auto init = reinterpret_cast<void (*)(JavaVM *, void *)>(
+            callbacks->getTrampoline(armHandle, "JNI_OnLoad", nullptr, 0));
+    if (init == nullptr) {
+        LOGE("Native Bridge JNI_OnLoad trampoline is unavailable");
+        unloadArmLibrary();
+        dlclose(bridgeHandle);
+        return false;
+    }
+
+    LOGI("Native Bridge loaded ARM library handle=%p; invoking JNI_OnLoad", armHandle);
+    // The ARM JNI_OnLoad starts an asynchronous worker. Keep both handles resident
+    // because its code and Native Bridge trampolines may still be executing.
+    init(vmsBuffer[0], const_cast<char *>(game_data_dir));
+    LOGI("Native Bridge JNI_OnLoad returned; retaining bridge and ARM handles");
+    return true;
 }
 
 void hack_prepare(const char *game_data_dir, void *data, size_t length) {
