@@ -391,7 +391,7 @@ bool il2cpp_api_init(void *handle) {
 }
 
 bool il2cpp_dump(const char *outDir) {
-    if (outDir == nullptr || outDir[0] == '\\0') {
+    if (outDir == nullptr || outDir[0] == '\0') {
         LOGE("[stage=dump] output directory is empty");
         return false;
     }
