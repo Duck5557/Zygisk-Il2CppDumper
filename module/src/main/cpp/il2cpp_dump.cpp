@@ -425,21 +425,34 @@ bool il2cpp_dump(const char *outDir) {
     } else {
         LOGI("Version less than 2018.3");
         //使用反射
+        if (il2cpp_get_corlib == nullptr || il2cpp_class_from_name == nullptr ||
+            il2cpp_class_get_method_from_name == nullptr) {
+            LOGE("[stage=reflection] required reflection exports are unavailable");
+            return false;
+        }
         auto corlib = il2cpp_get_corlib();
+        if (corlib == nullptr) {
+            LOGE("[stage=reflection] corlib image is unavailable");
+            return false;
+        }
         auto assemblyClass = il2cpp_class_from_name(corlib, "System.Reflection", "Assembly");
+        if (assemblyClass == nullptr) {
+            LOGE("[stage=reflection] System.Reflection.Assembly class not found");
+            return false;
+        }
         auto assemblyLoad = il2cpp_class_get_method_from_name(assemblyClass, "Load", 1);
         auto assemblyGetTypes = il2cpp_class_get_method_from_name(assemblyClass, "GetTypes", 0);
         if (assemblyLoad && assemblyLoad->methodPointer) {
             LOGI("Assembly::Load: %p", assemblyLoad->methodPointer);
         } else {
-            LOGI("miss Assembly::Load");
-            return;
+            LOGE("[stage=reflection] Assembly::Load is unavailable");
+            return false;
         }
         if (assemblyGetTypes && assemblyGetTypes->methodPointer) {
             LOGI("Assembly::GetTypes: %p", assemblyGetTypes->methodPointer);
         } else {
-            LOGI("miss Assembly::GetTypes");
-            return;
+            LOGE("[stage=reflection] Assembly::GetTypes is unavailable");
+            return false;
         }
         typedef void *(*Assembly_Load_ftn)(void *, Il2CppString *, void *);
         typedef Il2CppArray *(*Assembly_GetTypes_ftn)(void *, void *);
