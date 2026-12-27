@@ -23,7 +23,7 @@
 #include <cerrno>
 
 void hack_start(const char *game_data_dir) {
-    if (game_data_dir == nullptr || game_data_dir[0] == '\\0') {
+    if (game_data_dir == nullptr || game_data_dir[0] == '\0') {
         LOGE("[stage=process] invalid application data directory");
         return;
     }
